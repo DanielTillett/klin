@@ -7,7 +7,7 @@
 # digest. It has OpenSSL 1.1, and Klin needs 3.x: OpenSSL is built here,
 # static and from a pinned tag (checked against its commit), so that the
 # fuzzers carry it with them to the runner image.
-FROM gcr.io/oss-fuzz-base/base-builder:v1@sha256:1f9cf74bc3d7029b528494542f9d9851b256dceed38d3f420989434dc5ae0760
+FROM gcr.io/oss-fuzz-base/base-builder:v1@sha256:036f688603a7b11d4128d130af99beb83f492b791ff874d8567982e6e6b01601
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         make perl pkg-config zlib1g-dev && \
