@@ -1,338 +1,338 @@
 fuzz_url.c:fuzz_string:
-   30|    418|{
-   31|    418|    char *s = malloc(size + 1);
+   30|    420|{
+   31|    420|    char *s = malloc(size + 1);
    32|       |
-   33|    418|    if(s == NULL)
+   33|    420|    if(s == NULL)
   ------------------
-  |  Branch (33:8): [True: 0, False: 418]
+  |  Branch (33:8): [True: 0, False: 420]
   ------------------
    34|      0|        abort();
-   35|    418|    memcpy(s, data, size);
-   36|    418|    s[size] = '\0';
-   37|    418|    return s;
-   38|    418|}
+   35|    420|    memcpy(s, data, size);
+   36|    420|    s[size] = '\0';
+   37|    420|    return s;
+   38|    420|}
 
 LLVMFuzzerTestOneInput:
-   17|    209|{
-   18|    209|    char *input, *output, *path;
-   19|    209|    size_t cap = 6 * size + 1;
+   17|    210|{
+   18|    210|    char *input, *output, *path;
+   19|    210|    size_t cap = 6 * size + 1;
    20|       |
-   21|    209|    if(size > FUZZ_MAX)
+   21|    210|    if(size > FUZZ_MAX)
   ------------------
-  |  Branch (21:8): [True: 0, False: 209]
+  |  Branch (21:8): [True: 0, False: 210]
   ------------------
    22|      0|        return 0;
-   23|    209|    input = fuzz_string(data, size);
-   24|    209|    if((output = malloc(cap)) == NULL)
+   23|    210|    input = fuzz_string(data, size);
+   24|    210|    if((output = malloc(cap)) == NULL)
   ------------------
-  |  Branch (24:8): [True: 0, False: 209]
+  |  Branch (24:8): [True: 0, False: 210]
   ------------------
    25|      0|        abort();
    26|       |
-   27|    209|    (void) u_urlncpy_s(output, cap, input, size, URLCPY_DECODE);
-   28|    209|    (void) u_urlncpy_s(output, cap, input, size, URLCPY_ENCODE);
-   29|    209|    (void) u_hexncpy_s(output, cap, input, size, HEXCPY_DECODE);
-   30|    209|    (void) u_htmlncpy_s(output, cap, input, size, HTMLCPY_DECODE);
-   31|    209|    (void) u_htmlncpy_s(output, cap, input, size, HTMLCPY_ENCODE);
-   32|    209|    (void) u_sqlncpy_s(output, cap, input, size, SQLCPY_ENCODE);
+   27|    210|    (void) u_urlncpy_s(output, cap, input, size, URLCPY_DECODE);
+   28|    210|    (void) u_urlncpy_s(output, cap, input, size, URLCPY_ENCODE);
+   29|    210|    (void) u_hexncpy_s(output, cap, input, size, HEXCPY_DECODE);
+   30|    210|    (void) u_htmlncpy_s(output, cap, input, size, HTMLCPY_DECODE);
+   31|    210|    (void) u_htmlncpy_s(output, cap, input, size, HTMLCPY_ENCODE);
+   32|    210|    (void) u_sqlncpy_s(output, cap, input, size, SQLCPY_ENCODE);
    33|       |
    34|       |    /* decode, then normalise as the request does */
-   35|    209|    path = fuzz_string(data, size);
-   36|    209|    if(u_urlncpy_s(output, cap, input, size, URLCPY_DECODE) > 0 &&
+   35|    210|    path = fuzz_string(data, size);
+   36|    210|    if(u_urlncpy_s(output, cap, input, size, URLCPY_DECODE) > 0 &&
   ------------------
-  |  Branch (36:8): [True: 200, False: 9]
+  |  Branch (36:8): [True: 201, False: 9]
   ------------------
-   37|    200|            output[0] == '/')
+   37|    201|            output[0] == '/')
   ------------------
-  |  Branch (37:13): [True: 76, False: 124]
+  |  Branch (37:13): [True: 77, False: 124]
   ------------------
-   38|     76|    {
-   39|     76|        (void) u_strlcpy(path, output, size + 1);
-   40|     76|        if(u_uri_normalize(path) == 0 &&
+   38|     77|    {
+   39|     77|        (void) u_strlcpy(path, output, size + 1);
+   40|     77|        if(u_uri_normalize(path) == 0 &&
   ------------------
-  |  Branch (40:12): [True: 76, False: 0]
+  |  Branch (40:12): [True: 77, False: 0]
   ------------------
-   41|     76|                (path[0] != '/' || strstr(path, "/../") ||
+   41|     77|                (path[0] != '/' || strstr(path, "/../") ||
   ------------------
-  |  Branch (41:18): [True: 0, False: 76]
-  |  Branch (41:36): [True: 0, False: 76]
+  |  Branch (41:18): [True: 0, False: 77]
+  |  Branch (41:36): [True: 0, False: 77]
   ------------------
-   42|     76|                 (strlen(path) >= 3 && !strcmp(path + strlen(path) - 3, "/.."))))
+   42|     77|                 (strlen(path) >= 3 && !strcmp(path + strlen(path) - 3, "/.."))))
   ------------------
-  |  Branch (42:19): [True: 38, False: 38]
-  |  Branch (42:40): [True: 0, False: 38]
+  |  Branch (42:19): [True: 39, False: 38]
+  |  Branch (42:40): [True: 0, False: 39]
   ------------------
    43|      0|            abort();    /* a path out of the root */
-   44|     76|    }
+   44|     77|    }
    45|       |
-   46|    209|    free(path);
-   47|    209|    free(output);
-   48|    209|    free(input);
-   49|    209|    return 0;
-   50|    209|}
+   46|    210|    free(path);
+   47|    210|    free(output);
+   48|    210|    free(input);
+   49|    210|    return 0;
+   50|    210|}
 
 strlcpy:
-   28|     76|{
-   29|     76|	char *d = dst;
-   30|     76|	const char *s = src;
-   31|     76|	size_t n = siz;
+   28|     77|{
+   29|     77|	char *d = dst;
+   30|     77|	const char *s = src;
+   31|     77|	size_t n = siz;
    32|       |
    33|       |	/* Copy as many bytes as will fit */
-   34|     76|	if (n != 0 && --n != 0) {
+   34|     77|	if (n != 0 && --n != 0) {
   ------------------
-  |  Branch (34:6): [True: 76, False: 0]
-  |  Branch (34:16): [True: 76, False: 0]
+  |  Branch (34:6): [True: 77, False: 0]
+  |  Branch (34:16): [True: 77, False: 0]
   ------------------
-   35|  5.53k|		do {
-   36|  5.53k|			if ((*d++ = *s++) == 0)
+   35|  5.77k|		do {
+   36|  5.77k|			if ((*d++ = *s++) == 0)
   ------------------
-  |  Branch (36:8): [True: 12, False: 5.51k]
+  |  Branch (36:8): [True: 12, False: 5.76k]
   ------------------
    37|     12|				break;
-   38|  5.53k|		} while (--n != 0);
+   38|  5.77k|		} while (--n != 0);
   ------------------
-  |  Branch (38:12): [True: 5.45k, False: 64]
+  |  Branch (38:12): [True: 5.69k, False: 65]
   ------------------
-   39|     76|	}
+   39|     77|	}
    40|       |
    41|       |	/* Not enough room in dst, add NUL and traverse rest of src */
-   42|     76|	if (n == 0) {
+   42|     77|	if (n == 0) {
   ------------------
-  |  Branch (42:6): [True: 64, False: 12]
+  |  Branch (42:6): [True: 65, False: 12]
   ------------------
-   43|     64|		if (siz != 0)
+   43|     65|		if (siz != 0)
   ------------------
-  |  Branch (43:7): [True: 64, False: 0]
+  |  Branch (43:7): [True: 65, False: 0]
   ------------------
-   44|     64|			*d = '\0';		/* NUL-terminate dst */
-   45|     64|		while (*s++)
+   44|     65|			*d = '\0';		/* NUL-terminate dst */
+   45|     65|		while (*s++)
   ------------------
-  |  Branch (45:10): [True: 0, False: 64]
+  |  Branch (45:10): [True: 0, False: 65]
   ------------------
    46|      0|			;
-   47|     64|	}
+   47|     65|	}
    48|       |
-   49|     76|	return(s - src - 1);	/* count does not include NUL */
-   50|     76|}
+   49|     77|	return(s - src - 1);	/* count does not include NUL */
+   50|     77|}
 
 u_uri_normalize:
-   36|     76|{
-   37|     76|    enum { SLASH = '/', BACKSLASH = '\\' };
-   38|     76|    char *pp, *r, *w, *seg;
-   39|     76|    size_t len;
-   40|     76|    int trsl = 0; /* trailing slash */
+   36|     77|{
+   37|     77|    enum { SLASH = '/', BACKSLASH = '\\' };
+   38|     77|    char *pp, *r, *w, *seg;
+   39|     77|    size_t len;
+   40|     77|    int trsl = 0; /* trailing slash */
    41|       |
-   42|     76|    dbg_err_if(path == NULL);
+   42|     77|    dbg_err_if(path == NULL);
   ------------------
-  |  |  626|     76|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     77|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 76]
-  |  |  |  Branch (626:77): [Folded, False: 76]
+  |  |  |  Branch (626:50): [True: 0, False: 77]
+  |  |  |  Branch (626:77): [Folded, False: 77]
   |  |  ------------------
   ------------------
    43|       |
    44|       |    /* convert backslashes to slashes */
-   45|  5.59k|    for(pp = path; *pp; ++pp)
+   45|  5.83k|    for(pp = path; *pp; ++pp)
   ------------------
-  |  Branch (45:20): [True: 5.51k, False: 76]
+  |  Branch (45:20): [True: 5.76k, False: 77]
   ------------------
-   46|  5.51k|        if(*pp == BACKSLASH)
+   46|  5.76k|        if(*pp == BACKSLASH)
   ------------------
-  |  Branch (46:12): [True: 248, False: 5.27k]
+  |  Branch (46:12): [True: 245, False: 5.51k]
   ------------------
-   47|    248|            *pp = SLASH;
+   47|    245|            *pp = SLASH;
    48|       |
    49|       |    /* must be an absolute path (i.e. must start with a slash) */
-   50|     76|    dbg_err_if(path[0] != SLASH);
+   50|     77|    dbg_err_if(path[0] != SLASH);
   ------------------
-  |  |  626|     76|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     77|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 76]
-  |  |  |  Branch (626:77): [Folded, False: 76]
+  |  |  |  Branch (626:50): [True: 0, False: 77]
+  |  |  |  Branch (626:77): [Folded, False: 77]
   |  |  ------------------
   ------------------
    51|       |
-   52|     76|    if(pp[-1] == SLASH)
+   52|     77|    if(pp[-1] == SLASH)
   ------------------
-  |  Branch (52:8): [True: 13, False: 63]
+  |  Branch (52:8): [True: 13, False: 64]
   ------------------
    53|     13|        trsl = 1;
    54|       |
    55|       |    /* rewrite in place: the output ('/seg' for each kept segment) is never
    56|       |       longer than the input read so far */
-   57|  1.68k|    for(r = w = path; *r; )
+   57|  1.81k|    for(r = w = path; *r; )
   ------------------
-  |  Branch (57:23): [True: 1.62k, False: 63]
+  |  Branch (57:23): [True: 1.74k, False: 64]
   ------------------
-   58|  1.62k|    {
-   59|  3.50k|        while(*r == SLASH)
+   58|  1.74k|    {
+   59|  3.76k|        while(*r == SLASH)
   ------------------
-  |  Branch (59:15): [True: 1.88k, False: 1.62k]
+  |  Branch (59:15): [True: 2.01k, False: 1.74k]
   ------------------
-   60|  1.88k|            ++r;    /* double slash */
-   61|  1.62k|        if(*r == '\0')
+   60|  2.01k|            ++r;    /* double slash */
+   61|  1.74k|        if(*r == '\0')
   ------------------
-  |  Branch (61:12): [True: 13, False: 1.60k]
+  |  Branch (61:12): [True: 13, False: 1.73k]
   ------------------
    62|     13|            break;
    63|       |
-   64|  5.24k|        for(seg = r; *r && *r != SLASH; ++r)
+   64|  5.48k|        for(seg = r; *r && *r != SLASH; ++r)
   ------------------
-  |  Branch (64:22): [True: 5.17k, False: 63]
-  |  Branch (64:28): [True: 3.63k, False: 1.54k]
+  |  Branch (64:22): [True: 5.42k, False: 64]
+  |  Branch (64:28): [True: 3.75k, False: 1.67k]
   ------------------
-   65|  3.63k|            ;
-   66|  1.60k|        len = (size_t) (r - seg);
+   65|  3.75k|            ;
+   66|  1.73k|        len = (size_t) (r - seg);
    67|       |
-   68|  1.60k|        if(len == 1 && seg[0] == '.')
+   68|  1.73k|        if(len == 1 && seg[0] == '.')
   ------------------
-  |  Branch (68:12): [True: 530, False: 1.07k]
-  |  Branch (68:24): [True: 201, False: 329]
+  |  Branch (68:12): [True: 658, False: 1.07k]
+  |  Branch (68:24): [True: 199, False: 459]
   ------------------
-   69|    201|            continue; /* /./ */
+   69|    199|            continue; /* /./ */
    70|       |
-   71|  1.40k|        if(len == 2 && seg[0] == '.' && seg[1] == '.')
+   71|  1.53k|        if(len == 2 && seg[0] == '.' && seg[1] == '.')
   ------------------
-  |  Branch (71:12): [True: 813, False: 595]
-  |  Branch (71:24): [True: 608, False: 205]
-  |  Branch (71:41): [True: 397, False: 211]
+  |  Branch (71:12): [True: 813, False: 724]
+  |  Branch (71:24): [True: 609, False: 204]
+  |  Branch (71:41): [True: 398, False: 211]
   ------------------
-   72|    397|        {
+   72|    398|        {
    73|       |            /* eat last dir */
-   74|    909|            while(w > path && w[-1] != SLASH)
+   74|    907|            while(w > path && w[-1] != SLASH)
   ------------------
-  |  Branch (74:19): [True: 715, False: 194]
-  |  Branch (74:31): [True: 512, False: 203]
+  |  Branch (74:19): [True: 712, False: 195]
+  |  Branch (74:31): [True: 509, False: 203]
   ------------------
-   75|    512|                --w;
-   76|    397|            if(w > path)
+   75|    509|                --w;
+   76|    398|            if(w > path)
   ------------------
-  |  Branch (76:16): [True: 203, False: 194]
+  |  Branch (76:16): [True: 203, False: 195]
   ------------------
    77|    203|                --w;
-   78|    397|            continue;
-   79|    397|        }
+   78|    398|            continue;
+   79|    398|        }
    80|       |
-   81|  1.01k|        *w++ = SLASH;
-   82|  1.01k|        memmove(w, seg, len);
-   83|  1.01k|        w += len;
-   84|  1.01k|    }
+   81|  1.13k|        *w++ = SLASH;
+   82|  1.13k|        memmove(w, seg, len);
+   83|  1.13k|        w += len;
+   84|  1.13k|    }
    85|       |
-   86|     76|    if(w == path || trsl)
+   86|     77|    if(w == path || trsl)
   ------------------
-  |  Branch (86:8): [True: 36, False: 40]
-  |  Branch (86:21): [True: 2, False: 38]
+  |  Branch (86:8): [True: 36, False: 41]
+  |  Branch (86:21): [True: 2, False: 39]
   ------------------
    87|     38|        *w++ = SLASH;
-   88|     76|    *w = '\0';
+   88|     77|    *w = '\0';
    89|       |
-   90|     76|    return 0;
+   90|     77|    return 0;
    91|      0|err:
    92|      0|    return ~0;
-   93|     76|}
+   93|     77|}
 
 u_sqlncpy:
-  472|    209|{
-  473|    209|    dbg_return_if (d == NULL, -1);
+  472|    210|{
+  473|    210|    dbg_return_if (d == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  474|    209|    dbg_return_if (s == NULL, -1);
+  474|    210|    dbg_return_if (s == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
   475|       |
-  476|    209|    switch(flags)
-  477|    209|    {
-  478|    209|    case SQLCPY_ENCODE:
+  476|    210|    switch(flags)
+  477|    210|    {
+  478|    210|    case SQLCPY_ENCODE:
   ------------------
-  |  Branch (478:5): [True: 209, False: 0]
+  |  Branch (478:5): [True: 210, False: 0]
   ------------------
-  479|    209|        return u_sqlncpy_encode(d, s, slen);
+  479|    210|        return u_sqlncpy_encode(d, s, slen);
   480|      0|    case SQLCPY_DECODE:
   ------------------
-  |  Branch (480:5): [True: 0, False: 209]
+  |  Branch (480:5): [True: 0, False: 210]
   ------------------
   481|      0|        return u_sqlncpy_decode(d, s, slen);
   482|      0|    default:
   ------------------
-  |  Branch (482:5): [True: 0, False: 209]
+  |  Branch (482:5): [True: 0, False: 210]
   ------------------
   483|      0|        memmove(d, s, slen);
   484|      0|        d[slen] = '\0';
   485|      0|        return slen;
-  486|    209|    }
+  486|    210|    }
   487|       |
   488|      0|    return -1;
-  489|    209|}
+  489|    210|}
 u_urlncpy_s:
-  492|    627|{
-  493|    627|    size_t i, needed = 0, n;
-  494|    627|    unsigned char c;
-  495|    627|    dbg_return_if(dst == NULL || src == NULL || capacity == 0, -1);
+  492|    630|{
+  493|    630|    size_t i, needed = 0, n;
+  494|    630|    unsigned char c;
+  495|    630|    dbg_return_if(dst == NULL || src == NULL || capacity == 0, -1);
   ------------------
-  |  |  619|  2.50k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  2.52k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:51): [True: 0, False: 627]
-  |  |  |  Branch (619:51): [True: 0, False: 627]
-  |  |  |  Branch (619:51): [True: 0, False: 627]
-  |  |  |  Branch (619:79): [Folded, False: 627]
-  |  |  ------------------
-  ------------------
-  496|  33.2k|    for (i = 0; i < slen; ++i)
-  ------------------
-  |  Branch (496:17): [True: 32.5k, False: 627]
-  ------------------
-  497|  32.5k|    {
-  498|  32.5k|        c = (unsigned char)src[i];
-  499|  32.5k|        n = flags == URLCPY_ENCODE && c != ' ' && !isalnum(c) &&
-  ------------------
-  |  Branch (499:13): [True: 10.8k, False: 21.7k]
-  |  Branch (499:39): [True: 10.6k, False: 198]
-  |  Branch (499:51): [True: 6.96k, False: 3.70k]
-  ------------------
-  500|  27.6k|            c != '_' && c != '-' && c != '.' ? 3 : 1;
-  ------------------
-  |  Branch (500:13): [True: 6.64k, False: 316]
-  |  Branch (500:25): [True: 6.44k, False: 203]
-  |  Branch (500:37): [True: 4.87k, False: 1.56k]
-  ------------------
-  501|  32.5k|        dbg_return_if(n >= capacity - needed, -1);
-  ------------------
-  |  |  619|  32.5k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
-  |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 32.5k]
-  |  |  |  Branch (619:79): [Folded, False: 32.5k]
+  |  |  |  Branch (619:51): [True: 0, False: 630]
+  |  |  |  Branch (619:51): [True: 0, False: 630]
+  |  |  |  Branch (619:51): [True: 0, False: 630]
+  |  |  |  Branch (619:79): [Folded, False: 630]
   |  |  ------------------
   ------------------
-  502|  32.5k|        needed += n;
-  503|  32.5k|    }
-  504|    627|    return u_urlncpy(dst, src, slen, flags);
-  505|    627|}
+  496|  33.8k|    for (i = 0; i < slen; ++i)
+  ------------------
+  |  Branch (496:17): [True: 33.2k, False: 630]
+  ------------------
+  497|  33.2k|    {
+  498|  33.2k|        c = (unsigned char)src[i];
+  499|  33.2k|        n = flags == URLCPY_ENCODE && c != ' ' && !isalnum(c) &&
+  ------------------
+  |  Branch (499:13): [True: 11.0k, False: 22.1k]
+  |  Branch (499:39): [True: 10.8k, False: 194]
+  |  Branch (499:51): [True: 7.11k, False: 3.76k]
+  ------------------
+  500|  28.1k|            c != '_' && c != '-' && c != '.' ? 3 : 1;
+  ------------------
+  |  Branch (500:13): [True: 6.79k, False: 316]
+  |  Branch (500:25): [True: 6.59k, False: 203]
+  |  Branch (500:37): [True: 5.02k, False: 1.56k]
+  ------------------
+  501|  33.2k|        dbg_return_if(n >= capacity - needed, -1);
+  ------------------
+  |  |  619|  33.2k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  ------------------
+  |  |  |  Branch (619:50): [True: 0, False: 33.2k]
+  |  |  |  Branch (619:79): [Folded, False: 33.2k]
+  |  |  ------------------
+  ------------------
+  502|  33.2k|        needed += n;
+  503|  33.2k|    }
+  504|    630|    return u_urlncpy(dst, src, slen, flags);
+  505|    630|}
 u_hexncpy_s:
-  508|    209|{
-  509|    209|    size_t needed;
-  510|    209|    dbg_return_if(dst == NULL || src == NULL || capacity == 0, -1);
+  508|    210|{
+  509|    210|    size_t needed;
+  510|    210|    dbg_return_if(dst == NULL || src == NULL || capacity == 0, -1);
   ------------------
-  |  |  619|    836|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    840|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:51): [True: 0, False: 209]
-  |  |  |  Branch (619:51): [True: 0, False: 209]
-  |  |  |  Branch (619:51): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:51): [True: 0, False: 210]
+  |  |  |  Branch (619:51): [True: 0, False: 210]
+  |  |  |  Branch (619:51): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  511|    209|    if (flags == HEXCPY_ENCODE)
+  511|    210|    if (flags == HEXCPY_ENCODE)
   ------------------
-  |  Branch (511:9): [True: 0, False: 209]
+  |  Branch (511:9): [True: 0, False: 210]
   ------------------
   512|      0|    {
   513|      0|        dbg_return_if(slen > (capacity - 1) / 2, -1);
@@ -345,256 +345,256 @@ u_hexncpy_s:
   ------------------
   514|      0|        needed = 2 * slen;
   515|      0|    }
-  516|    209|    else
-  517|    209|        needed = flags == HEXCPY_DECODE ? slen / 2 : slen;
+  516|    210|    else
+  517|    210|        needed = flags == HEXCPY_DECODE ? slen / 2 : slen;
   ------------------
-  |  Branch (517:18): [True: 209, False: 0]
+  |  Branch (517:18): [True: 210, False: 0]
   ------------------
-  518|    209|    dbg_return_if(needed >= capacity, -1);
+  518|    210|    dbg_return_if(needed >= capacity, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  519|    209|    return u_hexncpy(dst, src, slen, flags);
-  520|    209|}
+  519|    210|    return u_hexncpy(dst, src, slen, flags);
+  520|    210|}
 u_htmlncpy_s:
-  523|    418|{
-  524|    418|    size_t i, j, needed = 0, n;
-  525|    418|    dbg_return_if(dst == NULL || src == NULL || capacity == 0, -1);
+  523|    420|{
+  524|    420|    size_t i, j, needed = 0, n;
+  525|    420|    dbg_return_if(dst == NULL || src == NULL || capacity == 0, -1);
   ------------------
-  |  |  619|  1.67k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  1.68k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:51): [True: 0, False: 418]
-  |  |  |  Branch (619:51): [True: 0, False: 418]
-  |  |  |  Branch (619:51): [True: 0, False: 418]
-  |  |  |  Branch (619:79): [Folded, False: 418]
+  |  |  |  Branch (619:51): [True: 0, False: 420]
+  |  |  |  Branch (619:51): [True: 0, False: 420]
+  |  |  |  Branch (619:51): [True: 0, False: 420]
+  |  |  |  Branch (619:79): [Folded, False: 420]
   |  |  ------------------
   ------------------
-  526|  22.1k|    for (i = 0; i < slen; ++i)
+  526|  22.5k|    for (i = 0; i < slen; ++i)
   ------------------
-  |  Branch (526:17): [True: 21.7k, False: 418]
+  |  Branch (526:17): [True: 22.1k, False: 420]
   ------------------
-  527|  21.7k|    {
-  528|  21.7k|        n = 1;
-  529|  21.7k|        if (flags == HTMLCPY_ENCODE)
+  527|  22.1k|    {
+  528|  22.1k|        n = 1;
+  529|  22.1k|        if (flags == HTMLCPY_ENCODE)
   ------------------
-  |  Branch (529:13): [True: 10.8k, False: 10.8k]
+  |  Branch (529:13): [True: 11.0k, False: 11.0k]
   ------------------
-  530|  65.1k|            for (j = 0; entities[j].entity; ++j)
+  530|  66.4k|            for (j = 0; entities[j].entity; ++j)
   ------------------
-  |  Branch (530:25): [True: 54.2k, False: 10.8k]
+  |  Branch (530:25): [True: 55.3k, False: 11.0k]
   ------------------
-  531|  54.2k|                if ((unsigned char)src[i] == entities[j].s_char)
+  531|  55.3k|                if ((unsigned char)src[i] == entities[j].s_char)
   ------------------
-  |  Branch (531:21): [True: 1.70k, False: 52.5k]
+  |  Branch (531:21): [True: 1.70k, False: 53.6k]
   ------------------
   532|  1.70k|                    n = strlen(entities[j].entity);
-  533|  21.7k|        dbg_return_if(n >= capacity - needed, -1);
+  533|  22.1k|        dbg_return_if(n >= capacity - needed, -1);
   ------------------
-  |  |  619|  21.7k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  22.1k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 21.7k]
-  |  |  |  Branch (619:79): [Folded, False: 21.7k]
+  |  |  |  Branch (619:50): [True: 0, False: 22.1k]
+  |  |  |  Branch (619:79): [Folded, False: 22.1k]
   |  |  ------------------
   ------------------
-  534|  21.7k|        needed += n;
-  535|  21.7k|    }
-  536|    418|    return u_htmlncpy(dst, src, slen, flags);
-  537|    418|}
+  534|  22.1k|        needed += n;
+  535|  22.1k|    }
+  536|    420|    return u_htmlncpy(dst, src, slen, flags);
+  537|    420|}
 u_sqlncpy_s:
-  540|    209|{
-  541|    209|    size_t i, needed = 0, n;
-  542|    209|    dbg_return_if(dst == NULL || src == NULL || capacity == 0, -1);
+  540|    210|{
+  541|    210|    size_t i, needed = 0, n;
+  542|    210|    dbg_return_if(dst == NULL || src == NULL || capacity == 0, -1);
   ------------------
-  |  |  619|    836|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    840|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:51): [True: 0, False: 209]
-  |  |  |  Branch (619:51): [True: 0, False: 209]
-  |  |  |  Branch (619:51): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
-  |  |  ------------------
-  ------------------
-  543|  11.0k|    for (i = 0; i < slen; ++i)
-  ------------------
-  |  Branch (543:17): [True: 10.8k, False: 209]
-  ------------------
-  544|  10.8k|    {
-  545|  10.8k|        n = flags == SQLCPY_ENCODE && src[i] == '\'' ? 2 : 1;
-  ------------------
-  |  Branch (545:13): [True: 10.8k, False: 0]
-  |  Branch (545:39): [True: 635, False: 10.2k]
-  ------------------
-  546|  10.8k|        dbg_return_if(n >= capacity - needed, -1);
-  ------------------
-  |  |  619|  10.8k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
-  |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 10.8k]
-  |  |  |  Branch (619:79): [Folded, False: 10.8k]
+  |  |  |  Branch (619:51): [True: 0, False: 210]
+  |  |  |  Branch (619:51): [True: 0, False: 210]
+  |  |  |  Branch (619:51): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  547|  10.8k|        needed += n;
-  548|  10.8k|    }
-  549|    209|    return u_sqlncpy(dst, src, slen, flags);
-  550|    209|}
+  543|  11.2k|    for (i = 0; i < slen; ++i)
+  ------------------
+  |  Branch (543:17): [True: 11.0k, False: 210]
+  ------------------
+  544|  11.0k|    {
+  545|  11.0k|        n = flags == SQLCPY_ENCODE && src[i] == '\'' ? 2 : 1;
+  ------------------
+  |  Branch (545:13): [True: 11.0k, False: 0]
+  |  Branch (545:39): [True: 637, False: 10.4k]
+  ------------------
+  546|  11.0k|        dbg_return_if(n >= capacity - needed, -1);
+  ------------------
+  |  |  619|  11.0k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  ------------------
+  |  |  |  Branch (619:50): [True: 0, False: 11.0k]
+  |  |  |  Branch (619:79): [Folded, False: 11.0k]
+  |  |  ------------------
+  ------------------
+  547|  11.0k|        needed += n;
+  548|  11.0k|    }
+  549|    210|    return u_sqlncpy(dst, src, slen, flags);
+  550|    210|}
 u_urlncpy:
-  634|    627|{
-  635|    627|    dbg_return_if (d == NULL, -1);
+  634|    630|{
+  635|    630|    dbg_return_if (d == NULL, -1);
   ------------------
-  |  |  619|    627|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    630|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 627]
-  |  |  |  Branch (619:79): [Folded, False: 627]
+  |  |  |  Branch (619:50): [True: 0, False: 630]
+  |  |  |  Branch (619:79): [Folded, False: 630]
   |  |  ------------------
   ------------------
-  636|    627|    dbg_return_if (s == NULL, -1);
+  636|    630|    dbg_return_if (s == NULL, -1);
   ------------------
-  |  |  619|    627|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    630|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 627]
-  |  |  |  Branch (619:79): [Folded, False: 627]
+  |  |  |  Branch (619:50): [True: 0, False: 630]
+  |  |  |  Branch (619:79): [Folded, False: 630]
   |  |  ------------------
   ------------------
   637|       |
-  638|    627|    switch(flags)
-  639|    627|    {
-  640|    209|    case URLCPY_ENCODE:
+  638|    630|    switch(flags)
+  639|    630|    {
+  640|    210|    case URLCPY_ENCODE:
   ------------------
-  |  Branch (640:5): [True: 209, False: 418]
+  |  Branch (640:5): [True: 210, False: 420]
   ------------------
-  641|    209|        return u_urlncpy_encode(d, s, slen);
-  642|    418|    case URLCPY_DECODE:
+  641|    210|        return u_urlncpy_encode(d, s, slen);
+  642|    420|    case URLCPY_DECODE:
   ------------------
-  |  Branch (642:5): [True: 418, False: 209]
+  |  Branch (642:5): [True: 420, False: 210]
   ------------------
-  643|    418|        return u_urlncpy_decode(d, s, slen);
+  643|    420|        return u_urlncpy_decode(d, s, slen);
   644|      0|    default:
   ------------------
-  |  Branch (644:5): [True: 0, False: 627]
+  |  Branch (644:5): [True: 0, False: 630]
   ------------------
   645|      0|        memmove(d, s, slen);
   646|      0|        d[slen] = '\0';
   647|      0|        return slen;
-  648|    627|    }
+  648|    630|    }
   649|       |
   650|      0|    return -1;
-  651|    627|}
+  651|    630|}
 u_hexncpy:
-  745|    209|{
-  746|    209|    dbg_err_if (d == NULL);
+  745|    210|{
+  746|    210|    dbg_err_if (d == NULL);
   ------------------
-  |  |  626|    209|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    210|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 209]
-  |  |  |  Branch (626:77): [Folded, False: 209]
+  |  |  |  Branch (626:50): [True: 0, False: 210]
+  |  |  |  Branch (626:77): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  747|    209|    dbg_err_if (s == NULL);
+  747|    210|    dbg_err_if (s == NULL);
   ------------------
-  |  |  626|    209|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    210|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 209]
-  |  |  |  Branch (626:77): [Folded, False: 209]
+  |  |  |  Branch (626:50): [True: 0, False: 210]
+  |  |  |  Branch (626:77): [Folded, False: 210]
   |  |  ------------------
   ------------------
   748|       |
-  749|    209|    switch(flags)
-  750|    209|    {
+  749|    210|    switch(flags)
+  750|    210|    {
   751|      0|    case HEXCPY_ENCODE:
   ------------------
-  |  Branch (751:5): [True: 0, False: 209]
+  |  Branch (751:5): [True: 0, False: 210]
   ------------------
   752|      0|        return u_hexncpy_encode(d, s, slen);
-  753|    209|    case HEXCPY_DECODE:
+  753|    210|    case HEXCPY_DECODE:
   ------------------
-  |  Branch (753:5): [True: 209, False: 0]
+  |  Branch (753:5): [True: 210, False: 0]
   ------------------
-  754|    209|        return u_hexncpy_decode(d, s, slen);
+  754|    210|        return u_hexncpy_decode(d, s, slen);
   755|      0|    default:
   ------------------
-  |  Branch (755:5): [True: 0, False: 209]
+  |  Branch (755:5): [True: 0, False: 210]
   ------------------
   756|      0|        memmove(d, s, slen);
   757|      0|        d[slen] = '\0';
   758|      0|        return slen;
-  759|    209|    }
+  759|    210|    }
   760|       |
   761|      0|err:
   762|      0|    return -1;
-  763|    209|}
+  763|    210|}
 u_htmlncpy:
-  843|    418|{
-  844|    418|    dbg_err_if (d == NULL);
+  843|    420|{
+  844|    420|    dbg_err_if (d == NULL);
   ------------------
-  |  |  626|    418|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    420|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 418]
-  |  |  |  Branch (626:77): [Folded, False: 418]
+  |  |  |  Branch (626:50): [True: 0, False: 420]
+  |  |  |  Branch (626:77): [Folded, False: 420]
   |  |  ------------------
   ------------------
-  845|    418|    dbg_err_if (s == NULL);
+  845|    420|    dbg_err_if (s == NULL);
   ------------------
-  |  |  626|    418|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    420|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 418]
-  |  |  |  Branch (626:77): [Folded, False: 418]
+  |  |  |  Branch (626:50): [True: 0, False: 420]
+  |  |  |  Branch (626:77): [Folded, False: 420]
   |  |  ------------------
   ------------------
   846|       |
-  847|    418|    switch(flags)
-  848|    418|    {
-  849|    209|    case HTMLCPY_ENCODE:
+  847|    420|    switch(flags)
+  848|    420|    {
+  849|    210|    case HTMLCPY_ENCODE:
   ------------------
-  |  Branch (849:5): [True: 209, False: 209]
+  |  Branch (849:5): [True: 210, False: 210]
   ------------------
-  850|    209|        return u_htmlncpy_encode(d, s, slen);
-  851|    209|    case HTMLCPY_DECODE:
+  850|    210|        return u_htmlncpy_encode(d, s, slen);
+  851|    210|    case HTMLCPY_DECODE:
   ------------------
-  |  Branch (851:5): [True: 209, False: 209]
+  |  Branch (851:5): [True: 210, False: 210]
   ------------------
-  852|    209|        return u_htmlncpy_decode(d, s, slen);
+  852|    210|        return u_htmlncpy_decode(d, s, slen);
   853|      0|    default:
   ------------------
-  |  Branch (853:5): [True: 0, False: 418]
+  |  Branch (853:5): [True: 0, False: 420]
   ------------------
   854|      0|        memmove(d, s, slen);
   855|      0|        d[slen] = '\0';
   856|      0|        return slen;
-  857|    418|    }
+  857|    420|    }
   858|      0|err:
   859|      0|    return -1;
-  860|    418|}
+  860|    420|}
 u_stristr:
-  876|  1.26k|{
-  877|  1.26k|    const char *p;
-  878|  1.26k|    size_t len;
+  876|  1.27k|{
+  877|  1.27k|    const char *p;
+  878|  1.27k|    size_t len;
   879|       |
-  880|  1.26k|    dbg_err_if (sub == NULL);
+  880|  1.27k|    dbg_err_if (sub == NULL);
   ------------------
-  |  |  626|  1.26k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  1.27k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 1.26k]
-  |  |  |  Branch (626:77): [Folded, False: 1.26k]
+  |  |  |  Branch (626:50): [True: 0, False: 1.27k]
+  |  |  |  Branch (626:77): [Folded, False: 1.27k]
   |  |  ------------------
   ------------------
-  881|  1.26k|    dbg_err_if (string == NULL);
+  881|  1.27k|    dbg_err_if (string == NULL);
   ------------------
-  |  |  626|  1.26k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  1.27k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 1.26k]
-  |  |  |  Branch (626:77): [Folded, False: 1.26k]
+  |  |  |  Branch (626:50): [True: 0, False: 1.27k]
+  |  |  |  Branch (626:77): [Folded, False: 1.27k]
   |  |  ------------------
   ------------------
   882|       |
-  883|  1.26k|    len = strlen(sub);
-  884|  75.0k|    for(p = string; *p; ++p)
+  883|  1.27k|    len = strlen(sub);
+  884|  74.9k|    for(p = string; *p; ++p)
   ------------------
-  |  Branch (884:21): [True: 74.0k, False: 1.04k]
+  |  Branch (884:21): [True: 73.9k, False: 1.05k]
   ------------------
-  885|  74.0k|    {
-  886|  74.0k|        if(strncasecmp(p, sub, len) == 0)
+  885|  73.9k|    {
+  886|  73.9k|        if(strncasecmp(p, sub, len) == 0)
   ------------------
   |  Branch (886:12): [True: 221, False: 73.7k]
   ------------------
@@ -602,225 +602,225 @@ u_stristr:
   ------------------
   |  |   38|    221|#define KLIN_UNCONST(p) ((void *)(uintptr_t)(const void *)(p))
   ------------------
-  888|  74.0k|    }
+  888|  73.9k|    }
   889|       |
-  890|  1.04k|err: /* fall through */
+  890|  1.05k|err: /* fall through */
   891|       |    return NULL;
-  892|  1.26k|}
+  892|  1.27k|}
 utils.c:u_sqlncpy_encode:
-  407|    209|{
-  408|    209|    ssize_t wr = 0;
-  409|    209|    unsigned char c;
+  407|    210|{
+  408|    210|    ssize_t wr = 0;
+  409|    210|    unsigned char c;
   410|       |
-  411|    209|    dbg_return_if (d == NULL, -1);
+  411|    210|    dbg_return_if (d == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  412|    209|    dbg_return_if (s == NULL, -1);
+  412|    210|    dbg_return_if (s == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
   413|       |
-  414|  11.0k|    for(; slen; --slen)
+  414|  11.2k|    for(; slen; --slen)
   ------------------
-  |  Branch (414:11): [True: 10.8k, False: 209]
+  |  Branch (414:11): [True: 11.0k, False: 210]
   ------------------
-  415|  10.8k|    {
-  416|  10.8k|        c = *d++ = *s++;
-  417|  10.8k|        wr++;
-  418|  10.8k|        if(c == '\'') 
+  415|  11.0k|    {
+  416|  11.0k|        c = *d++ = *s++;
+  417|  11.0k|        wr++;
+  418|  11.0k|        if(c == '\'') 
   ------------------
-  |  Branch (418:12): [True: 635, False: 10.2k]
+  |  Branch (418:12): [True: 637, False: 10.4k]
   ------------------
-  419|    635|        {
-  420|    635|            *d++ = '\'';
-  421|    635|            wr++;
-  422|    635|        } 
-  423|  10.8k|    }
-  424|    209|    *d = 0;
+  419|    637|        {
+  420|    637|            *d++ = '\'';
+  421|    637|            wr++;
+  422|    637|        } 
+  423|  11.0k|    }
+  424|    210|    *d = 0;
   425|       |
-  426|    209|    return wr;
-  427|    209|}
+  426|    210|    return wr;
+  427|    210|}
 utils.c:u_urlncpy_encode:
-  553|    209|{
-  554|    209|    const char hexc[] = "0123456789ABCDEF";
-  555|    209|    ssize_t wr = 0;
-  556|    209|    unsigned char c;
+  553|    210|{
+  554|    210|    const char hexc[] = "0123456789ABCDEF";
+  555|    210|    ssize_t wr = 0;
+  556|    210|    unsigned char c;
   557|       |
-  558|    209|    dbg_return_if (d == NULL, -1);
+  558|    210|    dbg_return_if (d == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  559|    209|    dbg_return_if (s == NULL, -1);
+  559|    210|    dbg_return_if (s == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
   560|       |
-  561|  11.0k|    for(; slen; --slen)
+  561|  11.2k|    for(; slen; --slen)
   ------------------
-  |  Branch (561:11): [True: 10.8k, False: 209]
+  |  Branch (561:11): [True: 11.0k, False: 210]
   ------------------
-  562|  10.8k|    {
-  563|  10.8k|        c = *s++;
-  564|  10.8k|        if(c == ' ') {
+  562|  11.0k|    {
+  563|  11.0k|        c = *s++;
+  564|  11.0k|        if(c == ' ') {
   ------------------
-  |  Branch (564:12): [True: 198, False: 10.6k]
+  |  Branch (564:12): [True: 194, False: 10.8k]
   ------------------
-  565|    198|            *d++ = '+';
-  566|    198|            wr++;
-  567|  10.6k|        } else if(isalnum(c) || c == '_' || c == '-' || c == '.') {
+  565|    194|            *d++ = '+';
+  566|    194|            wr++;
+  567|  10.8k|        } else if(isalnum(c) || c == '_' || c == '-' || c == '.') {
   ------------------
-  |  Branch (567:19): [True: 3.70k, False: 6.96k]
-  |  Branch (567:33): [True: 316, False: 6.64k]
-  |  Branch (567:45): [True: 203, False: 6.44k]
-  |  Branch (567:57): [True: 1.56k, False: 4.87k]
+  |  Branch (567:19): [True: 3.76k, False: 7.11k]
+  |  Branch (567:33): [True: 316, False: 6.79k]
+  |  Branch (567:45): [True: 203, False: 6.59k]
+  |  Branch (567:57): [True: 1.56k, False: 5.02k]
   ------------------
-  568|  5.78k|            *d++ = c;
-  569|  5.78k|            wr++;
-  570|  5.78k|        } else {
-  571|  4.87k|            *d++ = '%';                                        
-  572|  4.87k|            *d++ = hexc[(c >> 4) & 0xF];             
-  573|  4.87k|            *d++ = hexc[c & 0xF];  
-  574|  4.87k|            wr += 3;
-  575|  4.87k|        }
-  576|  10.8k|    }
-  577|    209|    *d = 0;
+  568|  5.85k|            *d++ = c;
+  569|  5.85k|            wr++;
+  570|  5.85k|        } else {
+  571|  5.02k|            *d++ = '%';                                        
+  572|  5.02k|            *d++ = hexc[(c >> 4) & 0xF];             
+  573|  5.02k|            *d++ = hexc[c & 0xF];  
+  574|  5.02k|            wr += 3;
+  575|  5.02k|        }
+  576|  11.0k|    }
+  577|    210|    *d = 0;
   578|       |
-  579|    209|    return wr;
-  580|    209|}
+  579|    210|    return wr;
+  580|    210|}
 utils.c:u_urlncpy_decode:
-  583|    418|{
-  584|    418|    unsigned char c;
-  585|    418|    ssize_t wr = 0;
+  583|    420|{
+  584|    420|    unsigned char c;
+  585|    420|    ssize_t wr = 0;
   586|       |
-  587|    418|    dbg_return_if (d == NULL, -1);
+  587|    420|    dbg_return_if (d == NULL, -1);
   ------------------
-  |  |  619|    418|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    420|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 418]
-  |  |  |  Branch (619:79): [Folded, False: 418]
+  |  |  |  Branch (619:50): [True: 0, False: 420]
+  |  |  |  Branch (619:79): [Folded, False: 420]
   |  |  ------------------
   ------------------
-  588|    418|    dbg_return_if (s == NULL, -1);
+  588|    420|    dbg_return_if (s == NULL, -1);
   ------------------
-  |  |  619|    418|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    420|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 418]
-  |  |  |  Branch (619:79): [Folded, False: 418]
+  |  |  |  Branch (619:50): [True: 0, False: 420]
+  |  |  |  Branch (619:79): [Folded, False: 420]
   |  |  ------------------
   ------------------
   589|       |
-  590|  20.2k|    for(; slen; --slen, ++wr)
+  590|  20.6k|    for(; slen; --slen, ++wr)
   ------------------
-  |  Branch (590:11): [True: 19.8k, False: 400]
+  |  Branch (590:11): [True: 20.2k, False: 402]
   ------------------
-  591|  19.8k|    {
-  592|  19.8k|        c = *s++;
-  593|  19.8k|        if(c == '%')
+  591|  20.2k|    {
+  592|  20.2k|        c = *s++;
+  593|  20.2k|        if(c == '%')
   ------------------
-  |  Branch (593:12): [True: 790, False: 19.0k]
+  |  Branch (593:12): [True: 786, False: 19.4k]
   ------------------
-  594|    790|        {
-  595|    790|            dbg_err_if(slen < 3 || !isxdigit((unsigned char)s[0]) ||
+  594|    786|        {
+  595|    786|            dbg_err_if(slen < 3 || !isxdigit((unsigned char)s[0]) ||
   ------------------
-  |  |  626|  3.13k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  3.12k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:51): [True: 6, False: 784]
-  |  |  |  Branch (626:51): [True: 10, False: 774]
-  |  |  |  Branch (626:51): [True: 2, False: 772]
-  |  |  |  Branch (626:77): [Folded, False: 772]
+  |  |  |  Branch (626:51): [True: 6, False: 780]
+  |  |  |  Branch (626:51): [True: 10, False: 770]
+  |  |  |  Branch (626:51): [True: 2, False: 768]
+  |  |  |  Branch (626:77): [Folded, False: 768]
   |  |  ------------------
   ------------------
-  596|    790|                !isxdigit((unsigned char)s[1]));
-  597|    772|            c = htoi(s[0]) << 4 | htoi(s[1]);
+  596|    786|                !isxdigit((unsigned char)s[1]));
+  597|    768|            c = htoi(s[0]) << 4 | htoi(s[1]);
   598|       |            //dbg_err_if(c == 0);
-  599|    772|            *d++ = (char)c;
-  600|    772|            s += 2;
-  601|    772|            slen -= 2;
-  602|  19.0k|        } else if(c == '+') {
+  599|    768|            *d++ = (char)c;
+  600|    768|            s += 2;
+  601|    768|            slen -= 2;
+  602|  19.4k|        } else if(c == '+') {
   ------------------
-  |  Branch (602:19): [True: 322, False: 18.7k]
+  |  Branch (602:19): [True: 322, False: 19.1k]
   ------------------
   603|    322|            *d++ = ' ';
-  604|  18.7k|        } else {
-  605|  18.7k|            *d++ = c;
-  606|  18.7k|        }
-  607|  19.8k|    }
-  608|    400|    *d = 0;
+  604|  19.1k|        } else {
+  605|  19.1k|            *d++ = c;
+  606|  19.1k|        }
+  607|  20.2k|    }
+  608|    402|    *d = 0;
   609|       |
-  610|    400|    return wr;
+  610|    402|    return wr;
   611|     18|err:
   612|     18|    return -1;
   613|       |
-  614|    418|}
+  614|    420|}
 utils.c:htoi:
-  394|  1.54k|{
-  395|  1.54k|    c = tolower(c);
+  394|  1.53k|{
+  395|  1.53k|    c = tolower(c);
   ------------------
   |  Branch (395:9): [True: 0, False: 0]
   |  Branch (395:9): [True: 0, False: 0]
-  |  Branch (395:9): [Folded, False: 1.54k]
+  |  Branch (395:9): [Folded, False: 1.53k]
   ------------------
   396|       |
-  397|  1.54k|    if(c >= '0' && c <= '9')
+  397|  1.53k|    if(c >= '0' && c <= '9')
   ------------------
-  |  Branch (397:8): [True: 1.54k, False: 0]
-  |  Branch (397:20): [True: 772, False: 772]
+  |  Branch (397:8): [True: 1.53k, False: 0]
+  |  Branch (397:20): [True: 768, False: 768]
   ------------------
-  398|    772|        return c - '0';
-  399|    772|    else if(c >= 'a' && c <= 'z')
+  398|    768|        return c - '0';
+  399|    768|    else if(c >= 'a' && c <= 'z')
   ------------------
-  |  Branch (399:13): [True: 772, False: 0]
-  |  Branch (399:25): [True: 772, False: 0]
+  |  Branch (399:13): [True: 768, False: 0]
+  |  Branch (399:25): [True: 768, False: 0]
   ------------------
-  400|    772|        return c - 'a' + 10;
+  400|    768|        return c - 'a' + 10;
   401|      0|    else
   402|      0|        return 0;
-  403|  1.54k|}
+  403|  1.53k|}
 utils.c:u_hexncpy_decode:
-  684|    209|{
-  685|    209|	size_t i, t;
-  686|    209|    int hi, lo;
+  684|    210|{
+  685|    210|	size_t i, t;
+  686|    210|    int hi, lo;
   687|       |
-  688|    209|    dbg_return_if (d == NULL, -1);
+  688|    210|    dbg_return_if (d == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  689|    209|    dbg_return_if (s == NULL, -1);
+  689|    210|    dbg_return_if (s == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
   690|       |
   691|       |    /* slen must be multiple of 2 */
-  692|    209|    dbg_err_if((slen % 2) != 0);
+  692|    210|    dbg_err_if((slen % 2) != 0);
   ------------------
-  |  |  626|    209|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    210|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 50, False: 159]
+  |  |  |  Branch (626:50): [True: 51, False: 159]
   |  |  |  Branch (626:77): [Folded, False: 159]
   |  |  ------------------
   ------------------
@@ -847,140 +847,140 @@ utils.c:u_hexncpy_decode:
   702|     18|    d[t] = 0; /* zero-term */
   703|       |
   704|     18|    return t;
-  705|    191|err:
-  706|    191|    return -1;
+  705|    192|err:
+  706|    192|    return -1;
   707|    159|}
 utils.c:u_hex2ch:
   661|  1.44k|{
   662|  1.44k|    if(c >= 'a' && c <= 'f')
   ------------------
-  |  Branch (662:8): [True: 419, False: 1.02k]
-  |  Branch (662:20): [True: 407, False: 12]
+  |  Branch (662:8): [True: 417, False: 1.03k]
+  |  Branch (662:20): [True: 407, False: 10]
   ------------------
   663|    407|        return c - 'a' + 10;
   664|  1.04k|    else if(c >= 'A' && c <= 'F')
   ------------------
-  |  Branch (664:13): [True: 420, False: 621]
-  |  Branch (664:25): [True: 393, False: 27]
+  |  Branch (664:13): [True: 419, False: 622]
+  |  Branch (664:25): [True: 394, False: 25]
   ------------------
-  665|    393|        return c - 'A' + 10;
-  666|    648|    else if(c >= '0' && c <= '9') 
+  665|    394|        return c - 'A' + 10;
+  666|    647|    else if(c >= '0' && c <= '9') 
   ------------------
-  |  Branch (666:13): [True: 451, False: 197]
-  |  Branch (666:25): [True: 398, False: 53]
+  |  Branch (666:13): [True: 450, False: 197]
+  |  Branch (666:25): [True: 399, False: 51]
   ------------------
-  667|    398|        return c - '0';
-  668|    250|    else
-  669|    250|        return -1; /* error */
+  667|    399|        return c - '0';
+  668|    248|    else
+  669|    248|        return -1; /* error */
   670|  1.44k|}
 utils.c:u_htmlncpy_encode:
-  766|    209|{
-  767|    209|    struct html_entities_s *p;
-  768|    209|    const char *map[256];
-  769|    209|    size_t elen;
-  770|    209|    unsigned char c;
-  771|    209|    ssize_t wr = 0;
+  766|    210|{
+  767|    210|    struct html_entities_s *p;
+  768|    210|    const char *map[256];
+  769|    210|    size_t elen;
+  770|    210|    unsigned char c;
+  771|    210|    ssize_t wr = 0;
   772|       |
-  773|    209|    dbg_return_if (d == NULL, -1);
+  773|    210|    dbg_return_if (d == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  774|    209|    dbg_return_if (s == NULL, -1);
+  774|    210|    dbg_return_if (s == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
   775|       |
   776|       |    /* build the map table (could be static but it wouldn't be thread-safe) */
-  777|    209|    memset(map, 0, sizeof(map));
-  778|  1.25k|    for(p = entities; p->s_char; ++p)
+  777|    210|    memset(map, 0, sizeof(map));
+  778|  1.26k|    for(p = entities; p->s_char; ++p)
   ------------------
-  |  Branch (778:23): [True: 1.04k, False: 209]
+  |  Branch (778:23): [True: 1.05k, False: 210]
   ------------------
-  779|  1.04k|        map[p->s_char] = p->entity;
+  779|  1.05k|        map[p->s_char] = p->entity;
   780|       |
-  781|  11.0k|    while(slen)
+  781|  11.2k|    while(slen)
   ------------------
-  |  Branch (781:11): [True: 10.8k, False: 209]
+  |  Branch (781:11): [True: 11.0k, False: 210]
   ------------------
-  782|  10.8k|    {
-  783|  10.8k|        c = *s++;
-  784|  10.8k|        if(map[c] == NULL)
+  782|  11.0k|    {
+  783|  11.0k|        c = *s++;
+  784|  11.0k|        if(map[c] == NULL)
   ------------------
-  |  Branch (784:12): [True: 9.15k, False: 1.70k]
+  |  Branch (784:12): [True: 9.37k, False: 1.70k]
   ------------------
-  785|  9.15k|        {
-  786|  9.15k|            *d++ = c;   /* this char doesn't need encoding */
-  787|  9.15k|            wr++;
-  788|  9.15k|            --slen;
-  789|  9.15k|        } else {
+  785|  9.37k|        {
+  786|  9.37k|            *d++ = c;   /* this char doesn't need encoding */
+  787|  9.37k|            wr++;
+  788|  9.37k|            --slen;
+  789|  9.37k|        } else {
   790|  1.70k|            elen = strlen(map[c]);
   791|  1.70k|            strcpy(d, map[c]); /* append the entity */
   792|  1.70k|            --slen;
   793|  1.70k|            d += elen;
   794|  1.70k|            wr += elen;
   795|  1.70k|        }
-  796|  10.8k|    }
-  797|    209|    *d = 0;
+  796|  11.0k|    }
+  797|    210|    *d = 0;
   798|       |
-  799|    209|    return wr;
-  800|    209|}
+  799|    210|    return wr;
+  800|    210|}
 utils.c:u_htmlncpy_decode:
-  803|    209|{
-  804|    209|    struct html_entities_s *p;
-  805|    209|    char *found, *after;
+  803|    210|{
+  804|    210|    struct html_entities_s *p;
+  805|    210|    char *found, *after;
   806|       |
-  807|    209|    dbg_return_if (d == NULL, -1);
+  807|    210|    dbg_return_if (d == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
-  808|    209|    dbg_return_if (s == NULL, -1);
+  808|    210|    dbg_return_if (s == NULL, -1);
   ------------------
-  |  |  619|    209|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    210|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 209]
-  |  |  |  Branch (619:79): [Folded, False: 209]
+  |  |  |  Branch (619:50): [True: 0, False: 210]
+  |  |  |  Branch (619:79): [Folded, False: 210]
   |  |  ------------------
   ------------------
   809|       |
-  810|    209|    memmove(d, s, slen);
-  811|    209|    d[slen] = '\0';
+  810|    210|    memmove(d, s, slen);
+  811|    210|    d[slen] = '\0';
   812|       |
-  813|  1.25k|    for(p = entities; p->s_char; ++p)
+  813|  1.26k|    for(p = entities; p->s_char; ++p)
   ------------------
-  |  Branch (813:23): [True: 1.04k, False: 209]
+  |  Branch (813:23): [True: 1.05k, False: 210]
   ------------------
-  814|  1.04k|    {
-  815|  1.26k|        while((found = u_stristr(d, p->entity)) != NULL)
+  814|  1.05k|    {
+  815|  1.27k|        while((found = u_stristr(d, p->entity)) != NULL)
   ------------------
-  |  Branch (815:15): [True: 221, False: 1.04k]
+  |  Branch (815:15): [True: 221, False: 1.05k]
   ------------------
   816|    221|        {
   817|    221|            *found = p->s_char;
   818|    221|            after = found + strlen(p->entity);
   819|    221|            memmove(++found, after, 1 + strlen(after));
   820|    221|        }
-  821|  1.04k|    }
+  821|  1.05k|    }
   822|       |
-  823|    209|    return strlen(d);
-  824|    209|}
+  823|    210|    return strlen(d);
+  824|    210|}
 
 u_strlcpy:
-  204|     76|{
-  205|     76|    return (strlcpy(dst, src, size) >= size ? ~0 : 0);
+  204|     77|{
+  205|     77|    return (strlcpy(dst, src, size) >= size ? ~0 : 0);
   ------------------
-  |  Branch (205:13): [True: 0, False: 76]
+  |  Branch (205:13): [True: 0, False: 77]
   ------------------
-  206|     76|}
+  206|     77|}
 
