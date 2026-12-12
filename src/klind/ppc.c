@@ -10,6 +10,7 @@
 #include "klin_conf.h"
 #include <u/libu.h>
 #include <klin/ppc.h>
+#include <klin/timer.h>
 
 struct ppc_header_s
 {
@@ -38,9 +39,9 @@ err:
     return ~0;
 }
 
-/* read exactly 'size' bytes (a stream may return fewer per read); return
- * size, 0 on EOF before any byte, -1 on error or EOF in the middle */
-static ssize_t ppc_do_read(int fd, char *data, size_t size)
+/* A worker may block waiting for a reply. Once the first byte arrives,
+ * share one poll deadline across the rest of the header and the body. */
+static ssize_t ppc_do_read(int fd, char *data, size_t size, int64_t *deadline)
 {
     size_t done = 0;
     ssize_t n;
@@ -50,11 +51,15 @@ static ssize_t ppc_do_read(int fd, char *data, size_t size)
 
     while(done < size)
     {
+        if(*deadline && timerm_wait_until(&fd, TIMERM_WAIT_READ, *deadline))
+            return -1;
         n = read(fd, data + done, size - done);
         if(n < 0 && errno == EINTR)
             continue;
         if(n <= 0)
-            return (n == 0 && done == 0) ? 0 : -1;
+            return (n == 0 && !*deadline) ? 0 : -1;
+        if(!*deadline)
+            *deadline = timerm_deadline(2);
         done += (size_t) n;
     }
 
@@ -95,7 +100,7 @@ ssize_t ppc_write(ppc_t *ppc, int fd, unsigned char cmd, const char *data,
     dbg_return_if (ppc == NULL, -1);
     dbg_return_if (data == NULL, -1);
     dbg_return_if (fd < 0, -1);
-    dbg_return_if (size > PPC_MAX_DATA_SIZE, -1);
+    dbg_return_if (!size || size > PPC_MAX_DATA_SIZE, -1);
 
     memset(&h, 0, sizeof(ppc_header_t));
     h.cmd = cmd;
@@ -115,22 +120,22 @@ ssize_t ppc_read(ppc_t *ppc, int fd, unsigned char *pcmd, char *data,
 {
     ppc_header_t h;
     ssize_t n;
+    int64_t deadline = 0;
 
     dbg_return_if (ppc == NULL, -1);
     dbg_return_if (pcmd == NULL, -1);
     dbg_return_if (data == NULL, -1);
     dbg_return_if (fd < 0, -1);
 
-    n = ppc_do_read(fd, (char*)&h, sizeof(ppc_header_t));
+    n = ppc_do_read(fd, (char*)&h, sizeof h, &deadline);
     if(n <= 0) /* error or eof */
         return n;
 
-    /* buffer too small or cmd bigger then max allowed size */
-    dbg_return_ifm (h.size > size || h.size > PPC_MAX_DATA_SIZE, -1,
+    /* Even NOP has a payload. Reserve zero for EOF between frames. */
+    dbg_return_ifm (!h.size || h.size > size || h.size > PPC_MAX_DATA_SIZE, -1,
             "ppc error h.cmd: %d, h.size: %lu", h.cmd, (unsigned long) h.size); 
 
-    n = ppc_do_read(fd, data, h.size);
-    if(n < 0 || (n == 0 && h.size)) /* error, or eof after the header */
+    if(ppc_do_read(fd, data, h.size, &deadline) < 0)
         return -1;
 
     *pcmd = h.cmd;

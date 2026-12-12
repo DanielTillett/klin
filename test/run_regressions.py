@@ -15,6 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FUNCTIONS = {
+    "src/klind/entry.c": ["service_command"],
     "src/libutils/utils.c": [
         "u_strnstr", "htoi", "u_urlncpy_encode", "u_urlncpy_decode", "u_urlncpy",
         "u_tochex", "u_hex2ch", "u_hexncpy_decode", "u_hexncpy_encode", "u_hexncpy",

@@ -80,7 +80,7 @@ int klog_args (u_config_t *ls, klog_args_t **pka)
     ka->soptions = klog_logopt(u_config_get_subkey_value(ls, "syslog.options"));
     #endif
 
-    dbg_return_if (klog_args_check(ka), ~0);
+    dbg_err_if (klog_args_check(ka));
 
     *pka = ka;
     
@@ -224,8 +224,8 @@ int klog_getln (klog_t *kl, size_t nth, char ln[])
 
     if (kl->cb_getln)
         return kl->cb_getln(kl, nth, ln);
-    
-    return 0;
+
+    return ~0;
 }
 
 /** 
@@ -433,6 +433,9 @@ static int klog_args_new (klog_args_t **pka)
 
     *pka = u_zalloc(sizeof(klog_args_t));
     dbg_return_if (*pka == NULL, ~0);
+    (*pka)->mlimit = KLOG_MLIMIT_DFL;
+    (*pka)->flimit = KLOG_FLIMIT_DFL;
+    (*pka)->fsplits = KLOG_FSPLITS_DFL;
 
     return 0;
 }
@@ -443,6 +446,8 @@ static int klog_args_check (klog_args_t *ka)
 
     if (ka->type == KLOG_TYPE_UNKNOWN)
         warn_err("unknown log type");
+    if (ka->mlimit <= 0 || ka->fsplits <= 0 || ka->flimit <= 0)
+        warn_err("log limits and file splits must be positive");
 
     /* do not filter if not specified or if a wrong value has been supplied */
     if (ka->threshold == KLOG_LEVEL_UNKNOWN)
@@ -454,16 +459,10 @@ static int klog_args_check (klog_args_t *ka)
     switch (ka->type)
     {
         case KLOG_TYPE_MEM:
-            if (ka->mlimit == 0)
-                ka->mlimit = KLOG_MLIMIT_DFL;
             break;
         case KLOG_TYPE_FILE:
             if (ka->fbasename == NULL)
                 warn_err("log file path is mandatory !");
-            if (ka->fsplits == 0)
-                ka->fsplits =  KLOG_FSPLITS_DFL;
-            if (ka->flimit == 0)
-                ka->flimit = KLOG_FLIMIT_DFL;
             break;
         case KLOG_TYPE_SYSLOG:
             if (ka->sfacility == KLOG_FACILITY_UNKNOWN)

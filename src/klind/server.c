@@ -17,9 +17,9 @@
 #include <sys/stat.h>
 #ifdef HAVE_SYS_WAIT
 #include <sys/wait.h>
+#endif
 #ifdef __linux__
 #include <sys/prctl.h>
-#endif
 #endif
 #include <u/libu.h>
 #include <stdlib.h>
@@ -38,6 +38,8 @@
 #include <klin/ppc_cmd.h>
 #include <klin/utils.h>
 #include <klin/klog.h>
+#include <klin/http.h>
+#include <klin/vhost.h>
 #include <klin/conntab.h>
 #include <klin/hook.h>
 #include <klin/hookprv.h>
@@ -60,6 +62,7 @@
 #endif
 #ifdef OS_UNIX
 static volatile sig_atomic_t server_children_changed = 0;
+static int server_disable_dumps(void);
 #endif
 
 enum watch_fd_e
@@ -343,15 +346,17 @@ static void server_close_inherited(server_t *s, backend_t *be)
     FD_ZERO(&s->rdfds);
     FD_ZERO(&s->wrfds);
     FD_ZERO(&s->exfds);
+    memset(s->ppc_backend, 0, sizeof s->ppc_backend);
     s->hfd = 0;
 }
 
 static void server_close_fd(server_t *s, int fd)
 {
     dbg_ifb(s == NULL) return;
-    dbg_ifb(fd < 0) return;
+    dbg_ifb(fd < 0 || fd >= FD_SETSIZE) return;
 
     server_clear_fd(s, fd, WATCH_FD_READ | WATCH_FD_WRITE | WATCH_FD_EXCP);
+    s->ppc_backend[fd] = NULL;
     close(fd);
 }
 
@@ -386,13 +391,37 @@ err:
     return ~0;
 }
 
+vhost_list_t *server_http_vhosts(backend_t *be)
+{
+    if(!be->arg || !be->proto ||
+            (strcasecmp(be->proto, "http") && strcasecmp(be->proto, "https")))
+        return NULL;
+    return http_get_vhost_list(be->arg);
+}
+
 static int server_backend_detach(server_t *s, backend_t *be)
 {
-    s->nbackend--;
+    vhost_list_t *hosts;
+    vhost_t *vh;
 
     dbg_return_if (s == NULL, ~0);
     dbg_return_if (be == NULL, ~0);
 
+    /* Only the parent flushes access logs. Each vhost owns its log or
+       inherits the first vhost's log, which must be closed just once. */
+    if(!ctx->pipc && (hosts = server_http_vhosts(be)) && LIST_FIRST(hosts))
+    {
+        klog_t *shared = LIST_FIRST(hosts)->klog;
+        LIST_FOREACH(vh, hosts, np)
+        {
+            if(vh->klog != shared)
+                klog_close(vh->klog);
+            vh->klog = NULL;
+        }
+        klog_close(shared);
+    }
+
+    s->nbackend--;
     u_net_addr_free(be->na);
     be->server = NULL;
     be->na = NULL;
@@ -553,13 +582,13 @@ static int server_chroot(server_t *s)
 static int server_drop_privileges(server_t *s)
 {
     uid_t uid;
-    gid_t gid;
+    gid_t gid = getgid(), egid = getegid();
 
     dbg_return_if (s == NULL, ~0);
 
     if(s->gid > 0)
     {
-        gid = (gid_t)s->gid;
+        gid = egid = (gid_t)s->gid;
 
         /* remove all groups except gid */
         dbg_err_if(setgroups(1, &gid));
@@ -567,9 +596,9 @@ static int server_drop_privileges(server_t *s)
         /* set gid */
         dbg_err_if(setgid(gid));
         dbg_err_if(setegid(gid));
-
-        /* verify */
-        dbg_err_if(getgid() != gid || getegid() != gid);
+    } else if(s->uid > 0 && (getuid() == 0 || geteuid() == 0)) {
+        /* A uid-only drop must not retain root's supplementary groups. */
+        dbg_err_if(setgroups(0, NULL));
     }
 
     if(s->uid > 0)
@@ -583,6 +612,7 @@ static int server_drop_privileges(server_t *s)
         /* verify */
         dbg_err_if(getuid() != uid || geteuid() != uid);
     }
+    dbg_err_if(getgid() != gid || getegid() != egid);
     
     return 0;
 err:
@@ -617,6 +647,9 @@ static int server_fork_child(server_t *s, backend_t *be)
 
     if((child = fork()) == 0)
     {   /* child */
+        conntab_after_fork();
+        if(server_disable_dumps())
+            _exit(EXIT_FAILURE);
 
         /* never flush, the parent process will */
         s->klog_flush = 0;
@@ -662,12 +695,17 @@ static int server_fork_child(server_t *s, backend_t *be)
         /* parent */
 
         /* save child pid and increment child count */
-        server_add_child(s, child, be);
+        if(server_add_child(s, child, be))
+        {
+            (void) kill(child, SIGKILL);
+            goto err;
+        }
 
         /* close one end of the channel */
         close(socks[1]);
 
-        /* watch the PPC socket connected to the child (checked above) */
+        /* The socket may still have queued messages after waitpid(). */
+        s->ppc_backend[socks[0]] = be;
         (void) server_watch_fd(s, socks[0], WATCH_FD_READ);
     } else {
         warn_err("fork error");
@@ -914,6 +952,20 @@ static int server_config_has(u_config_t *c, const char *key)
 #endif
 #endif
 
+/* Changing credentials can reset dumpability. Apply this after the drop
+   and in each new worker, including workers without a sandbox. */
+static int server_disable_dumps(void)
+{
+    struct rlimit rl = { 0, 0 };
+
+    warn_return_if(setrlimit(RLIMIT_CORE, &rl), ~0);
+#if defined(__linux__) && !defined(SERVER_ASAN)
+    /* LeakSanitizer needs ptrace at exit. */
+    warn_return_if(prctl(PR_SET_DUMPABLE, 0, 0, 0, 0), ~0);
+#endif
+    return 0;
+}
+
 /* set resource 'res' to 'value', soft and hard limit alike, so that the
    worker (not root) cannot raise it again (never above the hard limit it
    has); 0 leaves it as it is */
@@ -1120,7 +1172,7 @@ ppc_t* server_get_ppc(server_t *s)
 static int server_process_ppc(server_t *s, int fd)
 {
     unsigned char cmd;
-    char data[PPC_MAX_DATA_SIZE];
+    char data[PPC_MAX_DATA_SIZE] = { 0 };
     ssize_t n;
 
     dbg_err_if (s == NULL);
@@ -1132,12 +1184,8 @@ static int server_process_ppc(server_t *s, int fd)
     {   
         /* process a ppc (parent procedure call) request */
         dbg_err_if(ppc_dispatch(s->ppc, fd, cmd, data, n));
-    } else if(n == 0) {
-        /* child has exit or closed the channel. close our side of the sock 
-           and remove it from the watch list */
-        server_close_fd(s, fd);
     } else {
-        /* ppc error. close fd and remove it from the watch list */
+        /* EOF, invalid frame or timeout. Forget the owner before fd reuse. */
         server_close_fd(s, fd);
     }
 
@@ -1313,7 +1361,8 @@ static int server_harden(server_t *s)
         dbg_err_if(server_chroot(s));
 
     /* set uid/gid to non-root user */
-    warn_err_sifm(server_drop_privileges(s), "unable to drop priviledges");
+    warn_err_sifm(server_drop_privileges(s), "unable to drop privileges");
+    dbg_err_if(server_disable_dumps());
 
     /* if allow_root is not set check that we're not running as root */
     if(!s->allow_root)
@@ -1457,6 +1506,7 @@ err:
 int server_free(server_t *s)
 {
     backend_t *be;
+    int fd;
 
     dbg_err_if (s == NULL);
 
@@ -1482,6 +1532,11 @@ int server_free(server_t *s)
             klog_close(s->klog);
         s->klog = NULL;
     }
+
+    /* Shutdown may precede the last EOF on a worker channel. */
+    for(fd = 0; fd < FD_SETSIZE; ++fd)
+        if(s->ppc_backend[fd])
+            server_close_fd(s, fd);
 
     while((be = LIST_FIRST(&s->bes)) != NULL)
     {
@@ -1631,24 +1686,11 @@ int server_foreach_memlog_line(server_t *s,
 }
 
 
-int server_get_backend_by_id(server_t *s, int id, backend_t **pbe)
+int server_get_backend_by_ppc_fd(server_t *s, int fd, backend_t **pbe)
 {
-    backend_t *be;
-
-    dbg_err_if (s == NULL);
-    dbg_err_if (pbe == NULL);
-    
-    LIST_FOREACH(be, &s->bes, np)
-    {
-        if(be->id == id)
-        {
-            *pbe = be;
-            return 0;
-        }
-    }
-
-err: /* fall through if search loop exhausted */
-    return ~0;
+    nop_return_if(!s || !pbe || fd < 0 || fd >= FD_SETSIZE, ~0);
+    *pbe = s->ppc_backend[fd];
+    return *pbe ? 0 : ~0;
 }
 
 /* the parent's handlers for the commands its children send */

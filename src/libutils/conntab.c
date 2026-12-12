@@ -33,30 +33,34 @@
 enum { PEER_MAX = 64 };
 
 typedef struct {
-    pid_t pid;              /* owner, 0 if free */
+    pid_t pid;              /* owner, 0 if free, -1 while being filled */
     int cls;                /* class of the connection */
     int stream;             /* !0 for a long-lived response */
     char peer[PEER_MAX];    /* client address */
 } ct_slot_t;
 
 typedef struct {
-    int nclass;
-    struct { int per_peer, streams; } caps[CONNTAB_CLASSES];
     ct_slot_t slot[CONNTAB_SLOTS];
 } ct_table_t;
 
+/* Only the slots are shared. A worker cannot change another's limits. */
+static int nclass;
+static struct { int per_peer, streams; } caps[CONNTAB_CLASSES];
+static int mine_cls;
 static ct_table_t *ct = NULL;
 static ct_slot_t *mine = NULL;  /* this process's slot */
 
 #ifdef CONNTAB_PID_CACHE
 static pid_t ct_pid = 0;
+#endif
 
-static void ct_forget_pid(void)
+void conntab_after_fork(void)
 {
+#ifdef CONNTAB_PID_CACHE
     ct_pid = 0;
+#endif
     mine = NULL;    /* a child must not release its parent's slot */
 }
-#endif
 
 static pid_t ct_getpid(void)
 {
@@ -67,7 +71,7 @@ static pid_t ct_getpid(void)
     {
         if(!registered)
         {
-            if(pthread_atfork(NULL, NULL, ct_forget_pid))
+            if(pthread_atfork(NULL, NULL, conntab_after_fork))
                 return getpid();
             registered = 1;
         }
@@ -99,18 +103,32 @@ int conntab_class(int per_peer, int streams)
         memset(ct, 0, sizeof *ct);
     }
 
-    dbg_err_if(ct->nclass == CONNTAB_CLASSES);
-    cls = ct->nclass++;
-    ct->caps[cls].per_peer = U_MAX(0, per_peer);
-    ct->caps[cls].streams = U_MAX(0, streams);
+    dbg_err_if(nclass == CONNTAB_CLASSES);
+    cls = nclass++;
+    caps[cls].per_peer = U_MAX(0, per_peer);
+    caps[cls].streams = U_MAX(0, streams);
 
     return cls;
 err:
     return -1;
 }
 
-/* the connections of class 'cls' from 'peer' (any peer if NULL), or the
-   streams of the class */
+/* A scan that saw the old owner may overlap reuse of this slot. */
+static int ct_same_peer(const ct_slot_t *s, const char *peer)
+{
+    int i;
+
+    for(i = 0; i < PEER_MAX; ++i)
+    {
+        if(__atomic_load_n(&s->peer[i], __ATOMIC_RELAXED) != peer[i])
+            return 0;
+        if(!peer[i])
+            return 1;
+    }
+    return 0;
+}
+
+/* Count published connections from this peer, or streams of this class. */
 static int ct_count(int cls, const char *peer, int streams)
 {
     int i, n = 0;
@@ -119,9 +137,11 @@ static int ct_count(int cls, const char *peer, int streams)
     for(i = 0; i < CONNTAB_SLOTS; ++i)
     {
         s = &ct->slot[i];
-        if(__atomic_load_n(&s->pid, __ATOMIC_ACQUIRE) == 0 || s->cls != cls)
+        if(__atomic_load_n(&s->pid, __ATOMIC_SEQ_CST) <= 0 ||
+                __atomic_load_n(&s->cls, __ATOMIC_RELAXED) != cls)
             continue;
-        if(streams ? s->stream : (peer && !strncmp(s->peer, peer, PEER_MAX)))
+        if(streams ? __atomic_load_n(&s->stream, __ATOMIC_SEQ_CST) :
+                ct_same_peer(s, peer))
             ++n;
     }
 
@@ -131,32 +151,39 @@ static int ct_count(int cls, const char *peer, int streams)
 int conntab_enter(int cls, const char *peer)
 {
     pid_t none, me;
-    int i;
+    int i, len;
 
     conntab_leave();
-    if(ct == NULL || cls < 0 || cls >= ct->nclass || peer == NULL)
+    if(ct == NULL || cls < 0 || cls >= nclass || peer == NULL)
         return 0;
+    len = (int)strnlen(peer, PEER_MAX);
+    if(len == PEER_MAX)
+        return ~0;
 
     me = ct_getpid();
     for(i = 0; i < CONNTAB_SLOTS; ++i)
     {
         none = 0;
-        if(ct->slot[i].pid == 0 && __atomic_compare_exchange_n(
-                &ct->slot[i].pid, &none, me, 0, __ATOMIC_ACQ_REL,
-                __ATOMIC_RELAXED))
+        if(__atomic_load_n(&ct->slot[i].pid, __ATOMIC_RELAXED) == 0 &&
+                __atomic_compare_exchange_n(&ct->slot[i].pid, &none, -1, 0,
+                    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
             break;
     }
     if(i == CONNTAB_SLOTS)
         return 0;   /* more workers than slots: no cap for this one */
 
     mine = &ct->slot[i];
-    mine->cls = cls;
-    mine->stream = 0;
-    (void) u_strlcpy(mine->peer, peer, PEER_MAX);
-    __atomic_thread_fence(__ATOMIC_RELEASE);
+    mine_cls = cls;
+    __atomic_store_n(&mine->cls, cls, __ATOMIC_RELAXED);
+    __atomic_store_n(&mine->stream, 0, __ATOMIC_RELAXED);
+    for(i = 0; i < len; ++i)
+        __atomic_store_n(&mine->peer[i], peer[i], __ATOMIC_RELAXED);
+    __atomic_store_n(&mine->peer[i], '\0', __ATOMIC_RELAXED);
+    /* Publication must precede our scan in the same order for all workers. */
+    __atomic_store_n(&mine->pid, me, __ATOMIC_SEQ_CST);
 
     /* this connection counts too */
-    if(ct->caps[cls].per_peer && ct_count(cls, peer, 0) > ct->caps[cls].per_peer)
+    if(caps[cls].per_peer && ct_count(cls, peer, 0) > caps[cls].per_peer)
     {
         conntab_leave();
         return ~0;
@@ -172,12 +199,11 @@ int conntab_stream(void)
     if(mine == NULL)
         return 0;
 
-    cls = mine->cls;
-    mine->stream = 1;
-    __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if(ct->caps[cls].streams && ct_count(cls, NULL, 1) > ct->caps[cls].streams)
+    cls = mine_cls;  /* never index private caps with shared memory */
+    __atomic_store_n(&mine->stream, 1, __ATOMIC_SEQ_CST);
+    if(caps[cls].streams && ct_count(cls, NULL, 1) > caps[cls].streams)
     {
-        mine->stream = 0;
+        __atomic_store_n(&mine->stream, 0, __ATOMIC_SEQ_CST);
         return ~0;
     }
 
@@ -189,9 +215,8 @@ void conntab_leave(void)
     if(mine == NULL)
         return;
 
-    mine->stream = 0;
-    mine->peer[0] = '\0';
-    __atomic_store_n(&mine->pid, 0, __ATOMIC_RELEASE);
+    /* Do not clear fields under a reader or the next owner. */
+    __atomic_store_n(&mine->pid, 0, __ATOMIC_SEQ_CST);
     mine = NULL;
 }
 
@@ -203,9 +228,11 @@ void conntab_reap(pid_t pid)
         return;
 
     for(i = 0; i < CONNTAB_SLOTS; ++i)
-        if(ct->slot[i].pid == pid)
-        {
-            ct->slot[i].stream = 0;
-            __atomic_store_n(&ct->slot[i].pid, 0, __ATOMIC_RELEASE);
-        }
+    {
+        pid_t owner = pid;
+        if(__atomic_load_n(&ct->slot[i].pid, __ATOMIC_RELAXED) != pid)
+            continue;
+        (void) __atomic_compare_exchange_n(&ct->slot[i].pid, &owner, 0,
+                0, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
+    }
 }

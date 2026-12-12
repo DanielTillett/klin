@@ -25,6 +25,9 @@ enum { CONNTAB_SLOTS = 1024, CONNTAB_CLASSES = 64 };
  * before the workers fork. Returns the class, or -1 if there is none left */
 int conntab_class(int per_peer, int streams);
 
+/* Discard the child's copy of the parent's slot and cached pid. */
+void conntab_after_fork(void);
+
 /* this process starts serving a connection from 'peer' (text address):
  * ~0 if the class already has per_peer connections from it */
 int conntab_enter(int cls, const char *peer);

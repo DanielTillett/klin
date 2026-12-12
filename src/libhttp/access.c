@@ -21,6 +21,38 @@ static inline const char *value_or_dash(const char *v)
     return (v && v[0] != '\0') ? v : dash;
 }
 
+/* Keep each quoted field on one line and never truncate an escape. */
+static void access_field(char *dst, size_t size, const char *value)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    const unsigned char *p = (const unsigned char *)value_or_dash(value);
+
+    for(; *p && size > 1; ++p)
+    {
+        if(*p < 0x20 || *p >= 0x7f)
+        {
+            if(size <= 4)
+                break;
+            *dst++ = '\\';
+            *dst++ = 'x';
+            *dst++ = hex[*p >> 4];
+            *dst++ = hex[*p & 15];
+            size -= 4;
+        } else {
+            if(*p == '"' || *p == '\\')
+            {
+                if(size <= 2)
+                    break;
+                *dst++ = '\\';
+                --size;
+            }
+            *dst++ = (char)*p;
+            --size;
+        }
+    }
+    *dst = '\0';
+}
+
 static long get_timezone(struct tm *tm)
 {
 #ifdef HAVE_STRUCT_TM_TM_GMTOFF
@@ -46,6 +78,8 @@ int access_log(http_t *h, u_config_t *config, request_t *rq, response_t *rs)
     static const char default_prefix[] = "[access]";
     const char *fn, *value, *prefix, *addr;
     char buf[U_MAX_LOG_LENGTH], ip[128] = { '\0' };
+    /* Leave space in a KLOG_LN_SZ record for the address, time and status. */
+    char request[161], referer[97], agent[113];
     u_config_t *sub;
     vhost_t *vhost;
     struct timeval tv;
@@ -118,8 +152,10 @@ int access_log(http_t *h, u_config_t *config, request_t *rq, response_t *rs)
 
     addr = request_get_peer_addr(rq);
 
-    /* build the log message */
-    dbg_err_if(u_snprintf(buf, sizeof(buf),
+    access_field(request, sizeof request, request_get_client_request(rq));
+    access_field(referer, sizeof referer, request_get_field_value(rq, "Referer"));
+    access_field(agent, sizeof agent, request_get_field_value(rq, "User-Agent"));
+    dbg_err_if(snprintf(buf, sizeof buf,
             "%s %s - - [%02d/%s/%4d:%02d:%02d:%02d %ld]"
             " \"%s\" %d %s \"%s\" \"%s\" \"-\"", 
             prefix,
@@ -129,15 +165,13 @@ int access_log(http_t *h, u_config_t *config, request_t *rq, response_t *rs)
             /* time */ 
             tm.tm_hour, tm.tm_min, tm.tm_sec, get_timezone(&tm),
             /* uri */
-            value_or_dash(request_get_client_request(rq)),
+            request,
             /* status */
             response_get_status(rs),
             /* bytes returned */
             value_or_dash(response_get_field_value(rs, "Content-Length")),
             /* referer and user-agent */
-            value_or_dash(request_get_field_value(rq, "Referer")),
-            value_or_dash(request_get_field_value(rq, "User-Agent"))
-            ));
+            referer, agent) < 0);
 
     /* syslog klog doesn't go through ppc */
     if(vhost->klog->type == KLOG_TYPE_SYSLOG || ctx->pipc == 0)

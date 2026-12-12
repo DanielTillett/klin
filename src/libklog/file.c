@@ -57,6 +57,7 @@ static int klog_file_append (klog_file_t *klf, const char *id, int level,
         const char *ln);
 static int klog_file_open_page (klog_file_t *klf);
 static int klog_file_shift_page (klog_file_t *klf);
+static FILE *klog_file_fopen(const char *fn, const char *mode);
 
 int klog_open_file (klog_t *kl, const char *base, size_t npages, size_t nlines)
 {
@@ -64,6 +65,7 @@ int klog_open_file (klog_t *kl, const char *base, size_t npages, size_t nlines)
 
     dbg_return_if (kl == NULL, ~0);
     dbg_return_if (base == NULL, ~0);
+    dbg_return_if (!npages || !nlines, ~0);
 
     /* load an existing head or create a brand new if it doesn't exist */
     if (klog_file_head_load(base, &klf))
@@ -149,11 +151,37 @@ err:
     return ~0;
 }
 
-static int klog_file_append (klog_file_t *klf, const char *id, int level, 
+/* Only the logger may write a record separator. */
+static void klog_file_escape(char *out, size_t size, const char *s)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    const unsigned char *p = (const unsigned char *)s;
+
+    for(; *p && size > 1; ++p)
+    {
+        if(*p < 0x20 || *p == 0x7f)
+        {
+            if(size <= 4)
+                break;
+            *out++ = '\\';
+            *out++ = 'x';
+            *out++ = hex[*p >> 4];
+            *out++ = hex[*p & 15];
+            size -= 4;
+        } else {
+            *out++ = (char)*p;
+            --size;
+        }
+    }
+    *out = '\0';
+}
+
+static int klog_file_append (klog_file_t *klf, const char *id, int level,
         const char *ln)
 {
     time_t now;
     char ct[KLOG_TS_SZ];
+    char msg[4 * KLOG_LN_SZ + 1], ident[4 * KLOG_ID_SZ + 1];
 
     dbg_return_if (ln == NULL, ~0);
     dbg_return_if (id == NULL, ~0);
@@ -164,11 +192,12 @@ static int klog_file_append (klog_file_t *klf, const char *id, int level,
     klog_timestamp(now, ct);
 
     /* append line to wrk page */
-    fprintf(klf->wfp, "[%s] %s <%s>: %s\n", 
-            klog_to_str(level), ct, id, ln);
+    klog_file_escape(msg, sizeof msg, ln);
+    klog_file_escape(ident, sizeof ident, id);
+    dbg_err_if(fprintf(klf->wfp, "[%s] %s <%s>: %s\n",
+            klog_to_str(level), ct, ident, msg) < 0);
+    dbg_err_if(fflush(klf->wfp));
     klf->offset += 1;
-
-    fflush(klf->wfp);
 
     return 0;
 err:
@@ -208,9 +237,10 @@ static int klog_file_head_load (const char *base, klog_file_t **pklf)
     
     dbg_err_if (u_path_snprintf(hf, U_FILENAME_MAX, U_PATH_SEPARATOR, "%s%s", 
         base, ".head"));
-    dbg_err_if ((hfp = fopen(hf, "r")) == NULL);
+    dbg_err_if ((hfp = klog_file_fopen(hf, "rb")) == NULL);
     dbg_err_if (fread(&hfs, sizeof hfs, 1, hfp) != 1);
     U_FCLOSE(hfp);
+    dbg_err_if (hfs.wpageid >= hfs.npages || hfs.offset > hfs.nlines);
 
     dbg_err_if (klog_file_head_new(base, hfs.npages, hfs.nlines, 
                                    hfs.wpageid, hfs.offset, &klf));
@@ -224,19 +254,34 @@ err:
     return ~0;
 }
 
-/* fopen(fn, append ? "a" : "w"), but a new file is created readable by its
-   owner and group only rather than as the umask allows */
-static FILE *klog_file_fopen (const char *fn, int append)
+/* Validate opened pages and rotation metadata before truncating them. */
+static FILE *klog_file_fopen(const char *fn, const char *mode)
 {
-    int fd;
+    int fd, flags = *mode == 'r' ? O_RDONLY : O_WRONLY | O_CREAT;
+    struct stat st;
     FILE *fp;
 
-    fd = open(fn, O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC), 0640);
+    if(*mode == 'a')
+        flags |= O_APPEND;
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+#ifdef O_NONBLOCK
+    flags |= O_NONBLOCK;
+#endif
+    fd = open(fn, flags, 0640);
     if (fd < 0)
         return NULL;
 
-    if ((fp = fdopen(fd, append ? "a" : "w")) == NULL)
+    if(fstat(fd, &st) || !S_ISREG(st.st_mode) ||
+            (*mode == 'w' && ftruncate(fd, 0)) || !(fp = fdopen(fd, mode)))
+    {
         (void) close(fd);
+        return NULL;
+    }
 
     return fp;
 }
@@ -250,7 +295,7 @@ static int klog_file_head_dump (klog_file_t *klf)
 
     dbg_err_if (u_path_snprintf(hf, U_FILENAME_MAX, U_PATH_SEPARATOR, "%s.%s", 
                                 klf->basename, "head"));
-    dbg_err_if ((hfp = klog_file_fopen(hf, 0)) == NULL);
+    dbg_err_if ((hfp = klog_file_fopen(hf, "wb")) == NULL);
     dbg_err_if (fwrite(klf, sizeof(klog_file_t), 1, hfp) != 1);
     U_FCLOSE(hfp);
 
@@ -301,9 +346,9 @@ static int klog_file_shift_page (klog_file_t *klf)
     dbg_return_if (klf == NULL, ~0);
 
     U_FCLOSE(klf->wfp);
-    dbg_err_if (u_path_snprintf(wf, U_FILENAME_MAX, U_PATH_SEPARATOR, "%s.%d", 
+    dbg_err_if (u_path_snprintf(wf, U_FILENAME_MAX, U_PATH_SEPARATOR, "%s.%zu",
         klf->basename, (klf->wpageid + 1)%klf->npages));
-    dbg_err_if ((klf->wfp = klog_file_fopen(wf, 0)) == NULL);
+    dbg_err_if ((klf->wfp = klog_file_fopen(wf, "w")) == NULL);
 
     klf->offset = 0;                                /* reset offset counter */
     klf->wpageid = (klf->wpageid + 1) % klf->npages;  /* increment page id */
@@ -319,9 +364,9 @@ static int klog_file_open_page (klog_file_t *klf)
 
     dbg_return_if (klf == NULL, ~0);
 
-    dbg_err_if (u_path_snprintf(wf, U_FILENAME_MAX, U_PATH_SEPARATOR, "%s.%d", 
+    dbg_err_if (u_path_snprintf(wf, U_FILENAME_MAX, U_PATH_SEPARATOR, "%s.%zu",
                                 klf->basename, klf->wpageid));
-    dbg_err_if ((klf->wfp = klog_file_fopen(wf, 1)) == NULL);
+    dbg_err_if ((klf->wfp = klog_file_fopen(wf, "a")) == NULL);
     
     return 0;
 err:

@@ -1772,6 +1772,37 @@ def run_pid_file_checks(check, daemon, env, temp):
             pass
         process.wait()
 
+    # Refuse symlinks before truncation, and FIFOs without blocking.
+    target = temp / "untouched"
+    target.write_text("keep\n")
+    pid_file.unlink()
+    for kind in ("symlink", "fifo"):
+        if kind == "symlink":
+            pid_file.symlink_to(target)
+        else:
+            os.mkfifo(pid_file)
+        result = subprocess.run([str(daemon), "-F", "-d", "-f", str(config), "-p", str(pid_file)],
+                                env=env, capture_output=True, timeout=5)
+        check(result.returncode > 0 and target.read_text() == "keep\n",
+              f"klind accepted a {kind} PID file or modified the target")
+        pid_file.unlink()
+
+    # The daemon applies its own umask after detaching. Use iterative mode
+    # so the PID file identifies the only process needing cleanup.
+    subprocess.run([str(daemon), "-d", "-f", str(config), "-p", str(pid_file)], env=env,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, umask=0,
+                   check=True, timeout=5)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if pid_file.exists() and pid_file.read_text().endswith("\n"):
+            break
+        time.sleep(0.05)
+    pid = int(pid_file.read_text())
+    try:
+        check(pid_file.stat().st_mode & 0o777 == 0o640, "daemon did not apply umask 027")
+    finally:
+        os.kill(pid, signal.SIGTERM)
+
 
 def run_blind_chroot_checks(check, daemon, env, temp):
     """blind_chroot (root only): klind enters a new, empty directory of
@@ -1829,8 +1860,8 @@ def run_keymgr_checks(check, root_pid, key, sanitized):
             if process_has(pid, needles):
                 holders.add(pid)
         except PermissionError:
-            if pid not in managers:
-                check(False, f"Cannot read the memory of klind process {pid}")
+            # All release processes disable dumpability, including workers.
+            check(os.geteuid() != 0, f"Root cannot inspect klind process {pid}")
         except FileNotFoundError:
             pass    # a worker that exited meanwhile
     if os.geteuid() == 0:
@@ -1840,20 +1871,21 @@ def run_keymgr_checks(check, root_pid, key, sanitized):
     else:
         check(not holders, f"Private key found in {sorted(holders)} (key manager "
               f"{sorted(managers)}, processes {sorted(procs)})")
-        for pid in managers:
+        for pid in procs:
             try:
                 open(f"/proc/{pid}/mem", "rb").close()
                 readable = True
             except PermissionError:
                 readable = False
-            check(not readable, f"A process of klind's user can read key manager {pid}'s memory")
+            except FileNotFoundError:
+                continue
+            check(not readable, f"A process of klind's user can read process {pid}'s memory")
 
 
 def key_managers(root_pid, procs):
-    """The key managers among klind's processes. They are not dumpable,
-    so (unless we are root) the files in their /proc directory belong to
-    root (the directory itself stays the user's); as root, they are the
-    processes with only their control socket (and /dev/null) open."""
+    """The key managers keep only their control socket and /dev/null.
+    Without access to fd lists, distinguish them by their ignored SIGALRM
+    and default SIGTERM disposition (kp_manager_setup)."""
     found = set()
     for pid in procs:
         if pid == root_pid:
@@ -1862,8 +1894,12 @@ def key_managers(root_pid, procs):
             if os.geteuid() == 0:
                 if few_fds(pid):
                     found.add(pid)
-            elif Path(f"/proc/{pid}/status").stat().st_uid == 0:
-                found.add(pid)
+            else:
+                status = Path(f"/proc/{pid}/status").read_text()
+                ignored = int(status.split("SigIgn:")[1].split()[0], 16)
+                caught = int(status.split("SigCgt:")[1].split()[0], 16)
+                if ignored & (1 << (signal.SIGALRM - 1)) and not caught & (1 << (signal.SIGTERM - 1)):
+                    found.add(pid)
         except OSError:
             pass    # exited meanwhile
     return found
@@ -2208,7 +2244,7 @@ try:
                 if ppid in procs:
                     procs.add(int(entry.name))
     result = {}
-    for pid in procs - {klind.pid}:
+    for pid in procs:
         try:
             open(f"/proc/{pid}/mem", "rb").close()
             result[pid] = "readable"
@@ -2227,8 +2263,8 @@ def run_keymgr_dump_checks(check, daemon, env, temp, cert, key):
     """klind started as an ordinary user from the start (systemd User=):
     nothing resets dumpability, so the key manager must make itself
     undumpable, or a worker of the same user could read the key from its
-    memory. As root (WSL), run klind as nobody and try, as nobody: the
-    workers are readable (the check would see it), the key manager not.
+    memory. As root (WSL), run klind as nobody and try, as nobody.
+    Release builds protect the parent and workers too.
     Without root, run_keymgr_checks checks the same as the user."""
     if not Path("/proc/self/mem").exists() or os.geteuid() != 0:
         return
@@ -2253,9 +2289,10 @@ def run_keymgr_dump_checks(check, daemon, env, temp, cert, key):
         access = json.loads(result.stdout)
     except ValueError:
         access = {}
-    check(list(access.values()).count("denied") == 1 and "readable" in access.values(),
-          f"As klind's user: key manager memory not protected, or no worker to compare: "
-          f"{access} {result.stderr[-1500:]}")
+    sanitized = "-fsanitize" in cmake_cache_value(daemon.parent.parent, "CMAKE_C_FLAGS")
+    denied = list(access.values()).count("denied")
+    check(len(access) >= 3 and denied == (1 if sanitized else len(access)),
+          f"Unexpected memory access as klind's user: {access} {result.stderr[-1500:]}")
 
 
 def klind_processes(root_pid):
@@ -2300,6 +2337,15 @@ def run_sandbox_checks(args, check, root_pid, plain, unsandboxed, cgi_port=None,
     managers = key_managers(root_pid, procs)
     check(managers and all(seccomp_mode(pid) == 2 for pid in managers),
           f"Key manager not sandboxed: {[(p, seccomp_mode(p)) for p in managers]}")
+    core_limits = {}
+    for pid in procs - managers:
+        try:
+            limits = Path(f"/proc/{pid}/limits").read_text()
+        except FileNotFoundError:
+            continue  # idle spare worker
+        core_limits[pid] = bool(re.search(r"^Max core file size\s+0\s+0\s+", limits, re.M))
+    check(root_pid in core_limits and (not args.prefork or len(core_limits) > 1) and
+          all(core_limits.values()), f"Expected zero soft and hard core limits: {core_limits}")
     if not args.prefork:
         return  # the single-process server has no workers
 
@@ -3326,13 +3372,13 @@ def run_root_checks(check, daemon, env, temp):
         return
     port = free_port()
 
-    def started(settings):
+    def started(settings, **credentials):
         """The pid of a klind that came up with 'settings', or None."""
         config = temp / "root-start.conf"
         config.write_text(f"server_list one\n{settings}\none\n{{\ntype http\n"
                           f"addr tcp4://127.0.0.1:{port}\ndir_root /www\n}}\n")
         process = subprocess.Popen([str(daemon), "-F", "-d", "-f", str(config)], env=env,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **credentials)
         deadline = time.monotonic() + 5
         while process.poll() is None and time.monotonic() < deadline:
             try:
@@ -3366,6 +3412,15 @@ def run_root_checks(check, daemon, env, temp):
     check(started("") is None, "klind kept root credentials without allow_root")
     check(started(f"chroot {temp}") is None, "klind kept root credentials in a chroot")
     check(started("uid 65534") is None, "klind kept group root (uid without gid)")
+    if Path("/proc/self/status").exists():
+        process = started("uid 65534", group=65534, extra_groups=[0])
+        check(process is not None, "uid-only drop with a non-root primary group failed")
+        if process:
+            status = Path(f"/proc/{process.pid}/status").read_text()
+            uids, gids = stop(process)
+            check(uids == gids == ["65534"] * 4 and
+                  not status.split("Groups:")[1].splitlines()[0].strip(),
+                  "uid-only drop retained supplementary groups or the wrong primary IDs")
     process = started("uid 65534\ngid 65534")
     check(process is not None, "klind did not start with uid and gid configured")
     if process is not None:
@@ -3474,6 +3529,32 @@ def run_unix_checks(args, check, daemon, env, temp):
         proc.wait(timeout=5)
 
 
+def run_access_log_checks(check, port, path):
+    """A long request or header still produces one escaped combined record."""
+    long_value = b"z" * 1500
+    probes = (b"agent", b"referer", b"uri", b"all")
+    for name in probes:
+        uri = b'/static/hello.txt?probe=' + name + b'&q="\\'
+        if name in (b"uri", b"all"):
+            uri += long_value
+        agent = b'ua"\\\t\x80' + (long_value if name in (b"agent", b"all") else b"")
+        referer = b'from"\\\t\xff' + (long_value if name in (b"referer", b"all") else b"")
+        reply = exchange(port, b"GET " + uri + b" HTTP/1.1\r\nHost: localhost\r\nReferer: " +
+                         referer + b"\r\nUser-Agent: " + agent + b"\r\n\r\n")
+        check(b"200 OK" in reply, f"Long {name!r} request failed: {reply[:120]!r}")
+    deadline = time.monotonic() + 3
+    while True:
+        records = [ln for ln in path.read_bytes().splitlines() if b"?probe=" in ln]
+        if len(records) >= len(probes) or time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    check(len(records) == len(probes), f"Missing or split access records: {records!r}")
+    for name in probes:
+        check(any(b"?probe=" + name + br'&q=\"\\' in ln and b'" 200 ' in ln and
+                  br'"from\"\\\x09\xFF' in ln and br'"ua\"\\\x09\x80' in ln and
+                  ln.endswith(b'" "-"') for ln in records), f"Unescaped or truncated log: {records!r}")
+
+
 def run_server_checks(args, env, output, daemon):
     checks = 0
 
@@ -3520,11 +3601,31 @@ def run_server_checks(args, env, output, daemon):
         sessions.mkdir()
         config = temp / "klind.conf"
         blocks = []
+        access_log = f"""
+    access_log
+    {{
+        type file
+        file.basename {temp / 'access'}
+        file.limit 10000
+    }}
+    shared.test
+    {{
+        dir_root /www
+    }}
+    own.test
+    {{
+        dir_root /www
+        access_log
+        {{
+            type file
+            file.basename {temp / 'own'}
+        }}
+    }}"""
         # memlog: a log on this server only (none at the top level), kept in
         # memory, which pages read back with server_foreach_memlog_line()
         for name, port, tls, session, extra in [
                 ("plain", plain, False, "memory\n        encrypt yes",
-                 auth + "\n    " + ROUTES + "\n    " + VALIDATION),
+                 auth + "\n    " + ROUTES + "\n    " + VALIDATION + access_log),
                 ("client", client, False, "client", SECURITY_HEADERS + "\n    " + ACCESS),
                 ("secure", secure, True, "client", "send_timeout 2\n    " + auth),
                 ("files", files, False, f"file\n        encrypt yes\n        file.path {sessions}",
@@ -3593,6 +3694,11 @@ def run_server_checks(args, env, output, daemon):
                 response = exchange(plain, request)
                 check(b"200 OK" in response and response.endswith(b"klin integration test\n"), "GET failed")
                 check(b"\r\nServer: klin/" in response, f"Wrong Server header: {response[:300]!r}")
+                run_access_log_checks(check, plain, temp / "access.0")
+                for host in (b"shared.test", b"own.test"):
+                    reply = exchange(plain, b"GET /pid.kl1?" + host +
+                                     b" HTTP/1.1\r\nHost: " + host + b"\r\n\r\n")
+                    check(b"200 OK" in reply, f"Failed to serve {host!r}")
                 head = exchange(plain, request.replace(b"GET", b"HEAD", 1))
                 check(b"200 OK" in head and head.endswith(b"\r\n\r\n"), "HEAD returned a body")
                 for path, body in [(b"a+b.txt", b"literal plus\n"), (b"a%3Fb.txt", b"encoded question\n")]:
@@ -3758,6 +3864,11 @@ def run_server_checks(args, env, output, daemon):
             # stop flag; the main loop logs it and shuts down the children)
             check(stopped, "SIGTERM did not stop the server within 5 s")
         log_text = log_path.read_text(errors="replace")
+        check((temp / "access.head").is_file() and (temp / "own.head").is_file() and
+              b"/pid.kl1?shared.test" in (temp / "access.0").read_bytes() and
+              b"/pid.kl1?own.test" in (temp / "own.0").read_bytes() and
+              b"/pid.kl1?shared.test" not in (temp / "own.0").read_bytes(),
+              "Access logs did not route per vhost or flush on shutdown")
         check("ERROR: AddressSanitizer" not in log_text and "ERROR: LeakSanitizer" not in log_text
               and "AddressSanitizer:DEADLYSIGNAL" not in log_text and "runtime error:" not in log_text,
               "Sanitizer errors in server-test.log")

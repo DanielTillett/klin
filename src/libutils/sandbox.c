@@ -62,14 +62,14 @@ static const sb_call_t sb_worker[] = {
     C(setitimer), C(getitimer), C(clock_gettime), C(clock_getres),
     C(gettimeofday), C(nanosleep), C(clock_nanosleep),
     C(getpid), C(getppid), C(gettid), C(getuid), C(geteuid), C(getgid),
-    C(getegid), C(getgroups), C(prlimit64), C(getrusage), C(uname),
+    C(getegid), C(getgroups), C(getrusage), C(uname),
     C(sysinfo), C(exit), C(exit_group), C(futex),
     C(set_robust_list), C(get_robust_list), C(sched_yield),
     C(sched_getaffinity), C(ppoll), C(pselect6), C(accept), C(accept4),
     C(connect), C(getsockname), C(getpeername), C(setsockopt),
     C(getsockopt), C(shutdown), C(recvfrom), C(sendto), C(recvmsg),
     C(sendmsg), C(fcntl), C(dup), C(dup3), C(pipe2),
-    C(ioctl), C(getrandom), C(sendfile), C(prctl), C(restart_syscall),
+    C(ioctl), C(getrandom), C(sendfile), C(restart_syscall),
     C(set_tid_address),
 #ifdef SYS_rseq
     C(rseq),
@@ -92,7 +92,7 @@ static const sb_call_t sb_worker[] = {
     C(alarm), C(getrlimit), C(getdents),
 #endif
 #ifdef SB_SANITIZER
-    C(clone), C(ptrace), C(wait4), C(sched_getparam),
+    C(clone), C(ptrace), C(wait4), C(sched_getparam), C(prctl),
 #endif
     { NULL, 0 }
 };
@@ -152,6 +152,15 @@ static const sb_call_t sb_kill[] = {
     C(settimeofday), C(clock_settime), C(adjtimex), C(syslog), C(quotactl),
     C(open_by_handle_at), C(name_to_handle_at), C(fanotify_init),
     C(vhangup),
+#ifdef SYS_io_uring_setup
+    C(io_uring_setup),
+#endif
+#ifdef SYS_io_uring_enter
+    C(io_uring_enter),
+#endif
+#ifdef SYS_io_uring_register
+    C(io_uring_register),
+#endif
 #ifdef SYS_kexec_file_load
     C(kexec_file_load),
 #endif
@@ -162,9 +171,10 @@ static const sb_call_t sb_kill[] = {
 };
 
 /* system calls that "sandbox_allow" may name, besides the lists above;
-   the first six lift the argument checks of a worker (sb_worker_args) */
+   the first eight lift the argument checks of a worker (sb_worker_args) */
 static const sb_call_t sb_extra[] = {
     C(socket), C(socketpair), C(kill), C(tgkill), C(mmap), C(mprotect),
+    C(prlimit64), C(prctl),
     C(fchown), C(fchownat), C(linkat), C(symlinkat), C(mknodat),
     C(inotify_init1), C(inotify_add_watch), C(inotify_rm_watch),
     C(epoll_create1), C(epoll_ctl), C(epoll_pwait), C(eventfd2),
@@ -237,10 +247,12 @@ static int sb_add_values(struct sock_filter *prog, size_t *n, size_t max,
     return 0;
 }
 
-/* mmap or mprotect ('nr') asking for memory both writable and executable
-   fails (W^X: code is never written where it runs) */
-static int sb_add_wx(struct sock_filter *prog, size_t *n, size_t max, long nr)
+/* Only a CGI loader needs new executable mappings. In that case keep W^X. */
+static int sb_add_prot(struct sock_filter *prog, size_t *n, size_t max,
+        long nr, int exec)
 {
+    unsigned int mask = exec ? PROT_WRITE | PROT_EXEC : PROT_EXEC;
+
     if(*n + 6 > max)
         return ~0;
     prog[(*n)++] = (struct sock_filter)
@@ -248,9 +260,9 @@ static int sb_add_wx(struct sock_filter *prog, size_t *n, size_t max, long nr)
     prog[(*n)++] = (struct sock_filter) BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
             offsetof(struct seccomp_data, args[2]));
     prog[(*n)++] = (struct sock_filter) BPF_STMT(BPF_ALU | BPF_AND | BPF_K,
-            PROT_WRITE | PROT_EXEC);
+            mask);
     prog[(*n)++] = (struct sock_filter) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K,
-            PROT_WRITE | PROT_EXEC, 0, 1);
+            mask, 0, 1);
     prog[(*n)++] = (struct sock_filter) BPF_STMT(BPF_RET | BPF_K,
             SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA));
     prog[(*n)++] = (struct sock_filter) BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
@@ -284,7 +296,8 @@ static size_t sb_nprotected;
      process groups it kills, and which signal their own processes) may
      signal any process but klind, its key managers, its own process
      group (klind's) and every process (-1);
-   - mmap and mprotect: not writable and executable at once */
+   - prlimit64: self only; prctl: selected operations only;
+   - mmap and mprotect: no new executable code (CGI: W^X) */
 static int sb_worker_args(struct sock_filter *prog, size_t *n, size_t max,
         int exec, const char *extra)
 {
@@ -293,7 +306,23 @@ static int sb_worker_args(struct sock_filter *prog, size_t *n, size_t max,
     unsigned int any = SECCOMP_RET_ALLOW,
                  no = SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA);
     size_t nkeep = 0, i;
+    const unsigned int current[] = { 0 };
+#ifndef SB_SANITIZER
+    const unsigned int options[] = {
+        PR_GET_NAME, PR_SET_NAME, PR_SET_PDEATHSIG, PR_GET_DUMPABLE,
+        PR_GET_NO_NEW_PRIVS, PR_SET_NO_NEW_PRIVS, PR_GET_SECCOMP,
+        PR_CAPBSET_READ
+    };
+#endif
 
+    if(!sb_named(extra, "prlimit64"))
+        dbg_err_if(sb_add_values(prog, n, max, SYS_prlimit64, 0, current,
+                    1, any, no));
+#ifndef SB_SANITIZER
+    if(!sb_named(extra, "prctl"))
+        dbg_err_if(sb_add_values(prog, n, max, SYS_prctl, 0, options,
+                    sizeof options / sizeof options[0], any, no));
+#endif
     if(!sb_named(extra, "socket"))
         dbg_err_if(sb_add_values(prog, n, max, SYS_socket, 0, families, 3,
                     any, no));
@@ -301,9 +330,9 @@ static int sb_worker_args(struct sock_filter *prog, size_t *n, size_t max,
         dbg_err_if(sb_add_values(prog, n, max, SYS_socketpair, 0, unix_only,
                     1, any, no));
     if(!sb_named(extra, "mmap"))
-        dbg_err_if(sb_add_wx(prog, n, max, SYS_mmap));
+        dbg_err_if(sb_add_prot(prog, n, max, SYS_mmap, exec));
     if(!sb_named(extra, "mprotect"))
-        dbg_err_if(sb_add_wx(prog, n, max, SYS_mprotect));
+        dbg_err_if(sb_add_prot(prog, n, max, SYS_mprotect, exec));
 
 #ifdef SB_SANITIZER
     /* LeakSanitizer's thread that stops the others signals them */
