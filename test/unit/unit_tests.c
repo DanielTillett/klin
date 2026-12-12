@@ -19,9 +19,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <u/libu.h>
+#include <klin/conntab.h>
 #include <klin/emb.h>
 #include <klin/field.h>
 #include <klin/header.h>
@@ -174,6 +176,58 @@ static int load(const char *text, size_t len, header_t **ph)
     rc = header_load_ex(*ph, io, HLM_ADD);
     io_free(io);
     return rc;
+}
+
+static void test_mime_map(void)
+{
+    const mime_map_t *mm;
+    char name[64];
+
+    CHECK(!strcmp(u_guess_mime_type("page.kl1"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("page.klin"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("page.klone"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("index.html"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("style.css"), "text/css"));
+    CHECK(!strcmp(u_guess_mime_type("app.min.js"), "application/x-javascript"));
+    CHECK(!strcmp(u_guess_mime_type("img.png"), "image/png"));
+    CHECK(!strcmp(u_guess_mime_type("img.PNG"), "image/png"));
+    CHECK(!strcmp(u_guess_mime_type("page.KlIn"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("file.unknown"), "application/octet-stream"));
+    CHECK(u_get_mime_map(NULL) == mime_map);
+    CHECK(u_get_mime_map("file") == mime_map);
+    CHECK(u_get_mime_map("file.") == mime_map);
+    CHECK(u_get_mime_map("file.zzz") == mime_map);
+
+    /* The lookup must return the original entry, including its compression flag. */
+    for(mm = mime_map + 1; mm->ext; ++mm)
+    {
+        if(mm > mime_map + 1)
+            CHECK(strcasecmp(mm[-1].ext, mm->ext) < 0);
+        snprintf(name, sizeof name, "test.%s", mm->ext);
+        CHECK(u_get_mime_map(name) == mm);
+    }
+}
+
+static void test_conntab_fork(void)
+{
+    int cls = conntab_class(1, 0), status;
+    pid_t pid;
+
+    CHECK(cls >= 0);
+    CHECK(conntab_enter(cls, "peer") == 0);  /* prime the parent's pid */
+    conntab_leave();
+    pid = fork();
+    if(pid == 0)
+        _exit(conntab_enter(cls, "peer") != 0);  /* leave the slot occupied */
+    CHECK(pid > 0);
+    if(pid < 0)
+        return;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+            WEXITSTATUS(status) == 0);
+    CHECK(conntab_enter(cls, "peer") != 0);
+    conntab_reap(pid);
+    CHECK(conntab_enter(cls, "peer") == 0);
+    conntab_leave();
 }
 
 static void test_header_fields(void)
@@ -1440,6 +1494,92 @@ static void test_http_term(http_t *http)
         u_config_free(http->config);
 }
 
+static void test_request_response_reuse(void)
+{
+    char post[] = "POST /first?old=1 HTTP/1.1\r\nHost: localhost\r\n"
+        "Cookie: sid=private\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+        "Content-Length: 3\r\n\r\nx=2";
+    char get[] = "GET /second?new=3 HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    char out[64];
+    http_t http = { 0 };
+    request_t *rq = NULL, *first_rq;
+    response_t *rs = NULL, *first_rs;
+    header_t *in_header, *out_header;
+    io_t *io = NULL;
+
+    if(test_http_init(&http, NULL) || request_create(&http, &rq) ||
+            response_create(&http, &rs) ||
+            io_mem_create(post, sizeof post - 1, 0, &io))
+        goto fail;
+    request_bind(rq, io);
+    if(io_mem_create(out, sizeof out, 0, &io))
+        goto fail;
+    response_bind(rs, io);
+    first_rq = rq;
+    first_rs = rs;
+    in_header = request_get_header(rq);
+    out_header = response_get_header(rs);
+
+    CHECK(request_parse_header(rq, NULL, NULL) == 0);
+    CHECK(request_parse_data(rq) == 0);
+    CHECK(request_get_cookie(rq, "sid") && request_get_arg(rq, "x"));
+    CHECK(request_set_addr(rq, "127.0.0.1") == 0);
+    CHECK(request_set_peer_addr(rq, "127.0.0.2") == 0);
+    request_set_auth(rq, "user", &http, 1);
+    CHECK(request_add_route_param(rq, "id", "42", 2) == 0);
+    CHECK(header_get_fieldn(in_header, 1) != NULL);
+    CHECK(response_set_status(rs, 201) == 0);
+    response_set_method(rs, HM_POST);
+    response_set_keep_alive(rs, 1, 1);
+    CHECK(response_set_field(rs, "Set-Cookie", "sid=private") == 0);
+    CHECK(response_set_streaming(rs) == 0);
+    CHECK(response_set_body_framing(rs, -1, 1) == 0);
+    response_set_header_sent(rs);
+    CHECK(response_is_chunked(rs) && response_get_keep_alive(rs));
+    CHECK(header_get_fieldn(out_header, 1) != NULL);
+    request_free(rq);
+    response_free(rs);
+    rq = NULL;
+    rs = NULL;
+
+    if(request_create(&http, &rq) || response_create(&http, &rs))
+        goto fail;
+    CHECK(rq == first_rq && request_get_header(rq) == in_header);
+    CHECK(rs == first_rs && response_get_header(rs) == out_header);
+    CHECK(header_field_count(request_get_header(rq)) == 0);
+    CHECK(header_field_count(response_get_header(rs)) == 0);
+    CHECK(!request_io(rq) && !response_io(rs));
+    CHECK(!*request_get_addr(rq) && !*request_get_peer_addr(rq));
+    CHECK(!request_get_auth_user(rq) && !request_get_auth_realm(rq) &&
+            !request_get_auth_stale(rq));
+    CHECK(!request_get_route_param(rq, "id") && !request_get_cookie(rq, "sid"));
+    CHECK(!request_get_uri(rq) && !request_get_protocol(rq) &&
+            !request_get_client_request(rq) && !request_get_query_string(rq));
+    CHECK(request_get_method(rq) == HM_UNKNOWN && request_get_content_length(rq) == 0);
+    CHECK(response_get_status(rs) == 0 && response_get_method(rs) == HM_UNKNOWN);
+    CHECK(!response_header_sent(rs) && !response_is_streaming(rs) &&
+            !response_get_keep_alive(rs) && !response_is_chunked(rs));
+
+    if(io_mem_create(get, sizeof get - 1, 0, &io))
+        goto fail;
+    request_bind(rq, io);
+    CHECK(request_parse_header(rq, NULL, NULL) == 0);
+    CHECK(request_parse_data(rq) == 0);
+    CHECK(request_get_arg(rq, "new") && !request_get_arg(rq, "old") &&
+            !request_get_arg(rq, "x"));
+    CHECK(response_set_body_framing(rs, 0, 1) == 0);
+    CHECK(response_get_field(rs, "Content-Length") != NULL);
+    goto end;
+fail:
+    CHECK(!"create request/response reuse fixture");
+end:
+    if(rq)
+        request_free(rq);
+    if(rs)
+        response_free(rs);
+    test_http_term(&http);
+}
+
 static void check_request_args(http_t *http, const char *method,
         const char *query, const char *type, const char *body,
         int status, size_t get, size_t post, size_t uploads)
@@ -2053,6 +2193,8 @@ static void test_atoi_zero(void)
 int main(void)
 {
     test_io_read_codecs();
+    test_mime_map();
+    test_conntab_fork();
     test_atoi_zero();
     test_config_parser();
 #ifdef HAVE_LIBZ
@@ -2063,6 +2205,7 @@ int main(void)
     test_request_headers();
     test_rfc822_dates();
     test_large_vars();
+    test_request_response_reuse();
     test_request_arg_limit();
     test_large_forms();
     test_output_after_dynamic_page(0);

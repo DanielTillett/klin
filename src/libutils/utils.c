@@ -1327,38 +1327,6 @@ err:
 
 /**
  * \ingroup ut
- * \brief   Get the MIME type of a file
- *
- * Get the MIME type of the given file \p file_name by its extension
- *
- * \param   file_name   the path of the file
- *
- * \return the found MIME map, or the first map if no match could be found
- */
-const mime_map_t *u_get_mime_map(const char *file_name)
-{
-    char *ext;
-    mime_map_t *mm;
-
-    dbg_goto_if (file_name == NULL, notfound);
-
-    if((ext = strrchr(file_name, '.')) != NULL)
-    {
-        ++ext; /* skip '.' */
-        /* FIXME binary search here */
-        for(mm = mime_map; mm->ext && mm->mime_type; ++mm)
-        {
-            if(strcasecmp(mm->ext, ext) == 0)
-                return mm;
-        }
-    }
-
-notfound:
-    return mime_map; /* the first item is the default */
-}
-
-/**
- * \ingroup ut
  * \brief   Guess the MIME type of a file
  *
  * Guess the MIME type of the given file \p file_name by its extension
@@ -1370,21 +1338,7 @@ notfound:
  */
 const char *u_guess_mime_type(const char *file_name)
 {
-    char *ext;
-    mime_map_t *mm;
-
-    dbg_goto_if (file_name == NULL, notfound);
-    
-    if((ext = strrchr(file_name, '.')) != NULL)
-    {
-        ++ext; /* skip '.' */
-        for(mm = mime_map; mm->ext && mm->mime_type; ++mm)
-            if(strcasecmp(mm->ext, ext) == 0)
-                return mm->mime_type;
-    }
-
-notfound:
-    return "application/octet-stream";
+    return u_get_mime_map(file_name)->mime_type;
 }
 
 #ifdef HAVE_LIBZ

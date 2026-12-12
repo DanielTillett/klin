@@ -775,6 +775,9 @@ int response_bind(response_t *rs, io_t *out)
     return 0;
 }
 
+/* Reuse one response and its empty header per worker, like request.c. */
+static response_t *rs_spare = NULL;
+
 /*
  * \ingroup response
  * \brief   Create a response object
@@ -788,24 +791,27 @@ int response_bind(response_t *rs, io_t *out)
  */
 int response_create(http_t *http, response_t **prs)
 {
-    response_t *rs = NULL;
+    response_t *rs;
+    header_t *header;
 
-    rs = u_zalloc(sizeof(response_t));
-    dbg_err_if(rs == NULL);
+    if((rs = rs_spare) != NULL)
+    {
+        rs_spare = NULL;
+        header = rs->header;
+    } else {
+        rs = u_malloc(sizeof *rs);
+        dbg_return_if(rs == NULL, ~0);
+        if(header_create(&header))
+        {
+            u_free(rs);
+            return ~0;
+        }
+    }
 
-    dbg_err_if(header_create(&rs->header));
-
-    rs->http = http;
-
+    *rs = (response_t){ .http = http, .header = header };
     *prs = rs;
 
     return 0;
-err:
-    if(rs->header)
-        header_free(rs->header);
-    if(rs)
-        response_free(rs);
-    return ~0;
 }
 
 /*
@@ -822,10 +828,14 @@ int response_free(response_t *rs)
     if(rs->io)
         io_free(rs->io);
 
-    if(rs->header)
+    if(rs_spare == NULL)
+    {
+        header_clear(rs->header);
+        rs_spare = rs;
+    } else {
         header_free(rs->header);
-
-    U_FREE(rs);
+        u_free(rs);
+    }
 
     return 0;
 }
