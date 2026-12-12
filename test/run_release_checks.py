@@ -4,9 +4,10 @@
 
   - every workflow in .github/workflows: pinned actions (a full commit SHA
     and a version comment), "permissions: {}" at the top and explicit
-    permissions on each job, checkouts without persisted credentials, no
-    pull_request_target, and no event or input values expanded inside a
-    run script; Dependabot covers the actions;
+    permissions on each job with only approved writes, checkouts without
+    persisted credentials, no pull_request_target, and no event or input
+    values expanded inside a run script; Dependabot covers the actions;
+  - every fuzz target has a harness and seeds, and every harness is registered;
   - build/release.py: two runs give the same bytes, the tarball holds the
     commit's tracked files and the pinned LibU (owners, times and modes
     fixed), the SBOM and SHA256SUMS agree with the files;
@@ -54,6 +55,15 @@ def git(*args, cwd=ROOT):
 
 
 PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+ALLOWED_WRITE_PERMISSIONS = {
+    ("cflite_batch.yml", "batch"): {"contents", "security-events"},
+    ("cflite_batch.yml", "prune"): {"contents"},
+    ("cflite_batch.yml", "coverage"): {"contents"},
+    ("codeql.yml", "analyze"): {"security-events"},
+    ("release.yml", "sign"): {"id-token", "attestations"},
+    ("release.yml", "draft"): {"contents"},
+    ("scorecard.yml", "analysis"): {"security-events", "id-token"},
+}
 VERSION_COMMENT = re.compile(r"uses:\s*\S+\s+#\s*v\d+(\.\d+)*\s*$")
 # values an outside contributor controls, unsafe to expand into a script
 UNTRUSTED = re.compile(r"\$\{\{[^}]*\b(github\.event|github\.head_ref|inputs\.|github\.ref_name)")
@@ -71,6 +81,9 @@ def check_workflow(name, text):
               f"{name}: job {job_name} has no explicit permissions")
         for permission, level in job["permissions"].items():
             check(level in ("read", "write"), f"{name}: {job_name}: {permission}: {level}")
+            if level == "write":
+                check(permission in ALLOWED_WRITE_PERMISSIONS.get((name, job_name), ()),
+                      f"{name}: {job_name}: unexpected write permission for {permission}")
         for step in job.get("steps", []):
             uses = step.get("uses")
             if uses:
@@ -97,6 +110,10 @@ BAD = {
     "top-level write-all": GOOD.replace("permissions: {}", "permissions: write-all"),
     "no top-level permissions": GOOD.replace("permissions: {}\n", ""),
     "no job permissions": GOOD.replace("    permissions:\n      contents: read\n", ""),
+    "build.yml": GOOD.replace("  j:", "  linux:").replace("contents: read", "contents: write"),
+    "analysis.yml": GOOD.replace("  j:", "  clang-tidy:").replace("contents: read", "id-token: write"),
+    "release.yml": GOOD.replace("  j:", "  build:").replace("contents: read", "contents: write"),
+    "other.yml": GOOD.replace("  j:", "  draft:").replace("contents: read", "contents: write"),
     "persisted credentials": GOOD.replace("persist-credentials: false", "persist-credentials: true"),
     "pull_request_target": GOOD.replace("on: push", "on: [pull_request_target]"),
     "event injection": GOOD + '      - run: echo "${{ github.event.pull_request.title }}"\n',
@@ -122,6 +139,25 @@ def check_workflows():
     check(ecosystems.get("github-actions") == "/", "Dependabot does not cover the workflows")
     check(ecosystems.get("docker") == "/.clusterfuzzlite", "Dependabot does not cover the fuzzing image")
     check((ROOT / "SECURITY.md").is_file(), "no SECURITY.md")
+
+
+def check_fuzz_inventory():
+    fuzz = ROOT / "fuzz"
+    targets = set()
+    for line in (fuzz / "targets.txt").read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        check(re.fullmatch("[a-z_]+", line), f"invalid fuzz target: {line!r}")
+        check(line not in targets, f"duplicate fuzz target: {line}")
+        targets.add(line)
+        check((fuzz / f"fuzz_{line}.c").is_file(), f"missing harness for {line}")
+        seeds = fuzz / "seeds" / line
+        check(seeds.is_dir() and any(path.is_file() for path in seeds.iterdir()),
+              f"missing or empty seed directory for {line}")
+    check(targets, "no fuzz targets registered")
+    for path in fuzz.glob("fuzz_*.c"):
+        if path.name != "fuzz_stubs.c":
+            check(path.stem[len("fuzz_"):] in targets, f"unregistered fuzz harness: {path.name}")
 
 
 def sha256(path):
@@ -241,6 +277,7 @@ def main():
 
     check_workflows()
     workflow_checks = checks
+    check_fuzz_inventory()
 
     commit = git("rev-parse", "--verify", f"{args.ref}^{{commit}}")
     version = git("show", f"{commit}:VERSION")

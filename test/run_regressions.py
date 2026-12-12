@@ -66,9 +66,12 @@ def main():
             "-o", str(executable),
         ]
         if args.sanitize:
-            command += ["-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined"]
+            command += ["-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined",
+                        "-fno-sanitize-recover=undefined"]
         subprocess.run(command, check=True)
         env = os.environ.copy()
+        if args.sanitize:
+            env["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1"
         if args.sanitize and os.name == "nt":
             compiler = shlex.split(args.cc, posix=False)
             runtime = subprocess.check_output(

@@ -29,16 +29,19 @@ jobs:
       - name: Configure (compile_commands.json)
         run: |
           python3 -c "import sys; sys.path.insert(0, 'build'); import build; build.dependencies(False)"
-          CC=clang cmake -S . -B out -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DKLIN_BUILD_TESTS=ON
+          CC=clang cmake -S . -B out -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DKLIN_BUILD_TESTS=ON \
+            -DKLIN_ENABLE_SUP_FS=ON -DKLIN_ENABLE_SUP_CGI=ON
           # generated headers (klin_conf.h, LibU's) must exist
           cmake --build out --target klin_utils
       - name: clang-tidy
         run: |
-          run-clang-tidy -p out -quiet -j "$(nproc)" "$PWD/src/" > clang-tidy.log 2>&1 || true
-          findings=$(grep -cE ': (warning|error): ' clang-tidy.log || true)
-          echo "clang-tidy: $findings findings" | tee -a "$GITHUB_STEP_SUMMARY"
-          grep -E ': (warning|error): ' clang-tidy.log | sed 's|^'"$PWD"'/||' | sort -u | head -200 | tee -a "$GITHUB_STEP_SUMMARY"
-          ! grep -qE ': error: ' clang-tidy.log
+          status=0
+          run-clang-tidy -p out -quiet -j "$(nproc)" "$PWD/src/" > clang-tidy.log 2>&1 || status=$?
+          findings=$(awk '/: (warning|error): / {n++} END {print n+0}' clang-tidy.log)
+          echo "clang-tidy: $findings findings (exit $status)" | tee -a "$GITHUB_STEP_SUMMARY"
+          sed -nE '/: (warning|error): /p' clang-tidy.log | sed "s|^$PWD/||" | sort -u | sed -n '1,200p' | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then exit "$status"; fi
+          if grep -q ': error: ' clang-tidy.log; then exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

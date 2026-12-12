@@ -7,6 +7,7 @@ run each one briefly from its seeds (doc/FUZZING.md):
 
 The build goes to .build/fuzz; a crash is left there as crash-*."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -33,12 +34,22 @@ def main():
     flags = f"-g -O1 -fno-omit-frame-pointer {SANITIZERS}"
     # the targets link with the C++ driver (libFuzzer is C++)
     env = dict(os.environ, CC="clang", CXX="clang++", CFLAGS=flags, CXXFLAGS=flags)
+    generator = env.get("CMAKE_GENERATOR") or ("Ninja" if shutil.which("ninja") else "Unix Makefiles")
+    options = ["-DKLIN_FUZZ=ON", "-DKLIN_HARDENING=OFF", "-DCMAKE_BUILD_TYPE=Debug"]
+    config = {"generator": generator, "options": options, "CFLAGS": flags, "CXXFLAGS": flags,
+              "LDFLAGS": env.get("LDFLAGS", "")}
+    for key in ("CC", "CXX"):
+        config[key] = {"path": shutil.which(env[key]),
+                       "version": subprocess.check_output([env[key], "--version"], text=True)}
+    fingerprint = json.dumps(config, sort_keys=True, indent=2)
+    stamp = out / ".fuzz-config.json"
     with log.open("w") as lf:
-        if not (out / "CMakeCache.txt").exists():
-            generator = ["-G", "Ninja"] if shutil.which("ninja") else []
-            subprocess.run(["cmake", "-S", str(ROOT), "-B", str(out), *generator,
-                            "-DKLIN_FUZZ=ON", "-DKLIN_HARDENING=OFF", "-DCMAKE_BUILD_TYPE=Debug"],
+        if not (out / "CMakeCache.txt").exists() or not stamp.is_file() or stamp.read_text() != fingerprint:
+            # CMake reads compiler and flag environment variables only on first configure.
+            stamp.unlink(missing_ok=True)
+            subprocess.run(["cmake", "--fresh", "-S", str(ROOT), "-B", str(out), "-G", generator, *options],
                            env=env, stdout=lf, stderr=subprocess.STDOUT, check=True)
+            stamp.write_text(fingerprint)
         names = args.target or targets()
         subprocess.run(["cmake", "--build", str(out), "--target", *[f"fuzz_{t}" for t in names]],
                        env=env, stdout=lf, stderr=subprocess.STDOUT, check=True)

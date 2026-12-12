@@ -180,7 +180,7 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     endif()
     if(KLIN_ENABLE_WARNINGS)
         list(APPEND KLIN_C_OPTIONS -W -Wall -Wstrict-prototypes
-            -Wmissing-prototypes -Wpointer-arith -Wno-uninitialized
+            -Wmissing-prototypes -Wpointer-arith
             -Wreturn-type -Wwrite-strings -Wswitch -Wshadow
             -Wunreachable-code -Wunused -Wcast-qual)
     endif()

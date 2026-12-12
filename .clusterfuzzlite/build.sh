@@ -9,12 +9,7 @@
 cd "$SRC/klin"
 
 # LibU at the commit pinned in build/dependencies.json
-if [ ! -d libu ]; then
-    url=$(python3 -c 'import json; print(json.load(open("build/dependencies.json"))["libu"]["url"])')
-    commit=$(python3 -c 'import json; print(json.load(open("build/dependencies.json"))["libu"]["commit"])')
-    git -c core.autocrlf=false clone --no-checkout "$url" libu
-    git -C libu -c advice.detachedHead=false checkout --detach "$commit"
-fi
+python3 -c "import sys; sys.path.insert(0, 'build'); import build; build.dependencies(False)"
 
 # OpenSSL 3 from the Dockerfile (elsewhere, the system's), static like zlib:
 # the fuzzers run in another image. libFuzzer is C++: CMake links the
