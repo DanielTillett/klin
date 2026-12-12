@@ -11,6 +11,16 @@
 #ifdef OS_WIN
 #include <winsock2.h>
 #include <limits.h>
+#else
+#include <sys/socket.h>
+#if defined(MSG_DONTWAIT) && !defined(__APPLE__)
+/* macOS ignores MSG_DONTWAIT on send. */
+#ifdef MSG_NOSIGNAL
+#define IO_SEND_FLAGS (MSG_DONTWAIT | MSG_NOSIGNAL)
+#else
+#define IO_SEND_FLAGS MSG_DONTWAIT
+#endif
+#endif
 #endif
 #include <fcntl.h>
 #include <unistd.h>
@@ -24,7 +34,11 @@ struct io_fd_s
     struct io_s io; /* must be the first item */
     int fd;
     int flags;
-    int issock;     /* >0 if fd is a SOCKET (win32 only) */
+#ifdef OS_WIN
+    int issock;     /* >0 if fd is a SOCKET */
+#else
+    int notsock;    /* send or recv returned ENOTSOCK */
+#endif
 };
 
 typedef struct io_fd_s io_fd_t;
@@ -45,23 +59,52 @@ static ssize_t io_fd_read(io_t *io_, char *buf, size_t size)
     dbg_return_if (buf == NULL, ~0);
     
 again:
-    /* while an alarm is set (a timeout), wait for data with the alarms
-       running: one may close the descriptor */
-    if((timerm_armed() && timerm_wait(&ifd->fd, TIMERM_WAIT_READ)) ||
-            ifd->fd < 0)
-        return ifd->fd < 0 && (ifd->flags & IO_FD_EOF_ON_CLOSE) ? 0 : -1;
+    if(timerm_armed())
+    {
+#if !defined(OS_WIN) && defined(MSG_DONTWAIT)
+        if(!ifd->notsock)
+        {
+            /* A due alarm may close even a ready socket. */
+            (void) timerm_run();
+            if(ifd->fd < 0)
+                goto closed;
+            c = recv(ifd->fd, buf, size, MSG_DONTWAIT);
+            if(c >= 0)
+                return c;
+            if(errno == EINTR)
+                goto again;
+            if(errno == EAGAIN || errno == EWOULDBLOCK)
+            {
+                if(timerm_wait(&ifd->fd, TIMERM_WAIT_READ))
+                    goto closed;
+                goto again;
+            }
+            if(errno != ENOTSOCK)
+                goto err;
+            ifd->notsock = 1;
+        }
+#endif
+        if(timerm_wait(&ifd->fd, TIMERM_WAIT_READ))
+            goto closed;
+    }
+    if(ifd->fd < 0)
+        goto closed;
 
-    if(!ifd->issock)
-        c = read(ifd->fd, buf, size);
-    else
+#ifdef OS_WIN
+    if(ifd->issock)
         c = recv(ifd->fd, buf, size, 0);
-    /* if(c < 0 && (errno == EINTR || errno == EAGAIN)) */
+    else
+#endif
+        c = read(ifd->fd, buf, size);
     if(c < 0 && errno == EINTR)
         goto again; 
 
     dbg_err_sif(c == -1); 
 
     return c;
+closed:
+    if(ifd->fd < 0 && (ifd->flags & IO_FD_EOF_ON_CLOSE))
+        return 0;
 err:
     return -1;
 }
@@ -69,28 +112,56 @@ err:
 static ssize_t io_fd_write(io_t *io_, const char *buf, size_t size)
 {
     io_fd_t *ifd = (io_fd_t *) io_;
-    int64_t deadline;
+    int64_t deadline = 0;
     ssize_t c;
 
     dbg_return_if (ifd == NULL, ~0);
     dbg_return_if (buf == NULL, ~0);
 
-    /* the deadline runs from the start of this write, not from each retry
-       (a wait can report room that a write then finds gone) */
+#ifdef IO_SEND_FLAGS
+    if(!ifd->notsock && (io_->wr_timeout > 0 || timerm_armed()))
+    {
+        int have_deadline = 0;
+
+        for(;;)
+        {
+            /* Run due alarms before sending, even if the socket is ready. */
+            if(timerm_armed())
+                (void) timerm_run();
+            if(ifd->fd < 0)
+                return -1;
+            c = send(ifd->fd, buf, size, IO_SEND_FLAGS);
+            if(c >= 0)
+                return c;
+            if(errno == ENOTSOCK)
+            {
+                ifd->notsock = 1;
+                break;
+            }
+            if(errno == EINTR && !have_deadline)
+                continue;
+            if(errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+                goto err;
+
+            /* Start the timeout on the first wait and keep it across retries. */
+            if(!have_deadline)
+            {
+                deadline = timerm_deadline(io_->wr_timeout);
+                have_deadline = 1;
+            }
+            if(timerm_wait_until(&ifd->fd, TIMERM_WAIT_WRITE, deadline))
+                goto wait_failed;
+        }
+    }
+#endif
+
+    /* Files, pipes and platforms without per-call nonblocking sends. */
     deadline = timerm_deadline(io_->wr_timeout);
 
 again:
     if((io_->wr_timeout > 0 || timerm_armed()) &&
             timerm_wait_until(&ifd->fd, TIMERM_WAIT_WRITE, deadline))
-    {
-        /* a stalled peer: later writes fail at once */
-        if(errno == ETIMEDOUT && ifd->fd >= 0)
-        {
-            u_info("write timed out after %d s, closed", io_->wr_timeout);
-            (void) io_fd_close(io_);
-        }
-        goto err;
-    }
+        goto wait_failed;
 
 #ifdef OS_WIN
     if(ifd->issock)
@@ -149,6 +220,13 @@ again:
     dbg_err_sif(c == -1); 
 
     return c;
+wait_failed:
+    /* a stalled peer: later writes fail at once */
+    if(errno == ETIMEDOUT && ifd->fd >= 0)
+    {
+        u_info("write timed out after %d s, closed", io_->wr_timeout);
+        (void) io_fd_close(io_);
+    }
 err:
     return -1;
 }
