@@ -976,8 +976,12 @@ int u_tmpfile_open (const char *tmpdir, io_t **pio)
 
     for(i = 0; i < (tmpdir ? 1 : sizeof dirs / sizeof dirs[0]); ++i)
     {
-        if(!dirs[i] || !*dirs[i])
+        if(!dirs[i] || !*dirs[i] || strstr(dirs[i], ".."))
             continue;
+#ifndef OS_WIN
+        if(!tmpdir && dirs[i][0] != '/')
+            continue;
+#endif
         for(attempt = 0; attempt < 16; ++attempt)
         {
             dbg_err_if(u_random_bytes(random, sizeof random));
@@ -985,6 +989,8 @@ int u_tmpfile_open (const char *tmpdir, io_t **pio)
                         sizeof random, HEXCPY_ENCODE) < 0);
             if(u_path_snprintf(tmpf, sizeof tmpf, U_PATH_SEPARATOR,
                         "%s/klind_tmp_%s", dirs[i], suffix))
+                break;
+            if(strstr(tmpf, ".."))
                 break;
             if((fd = open(tmpf, flags, 0600)) < 0)
             {

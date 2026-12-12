@@ -33,7 +33,7 @@ int session_private_path(session_opt_t *so)
     struct stat st;
     uid_t uid = geteuid();
 
-    if(!tmp || *tmp != '/')
+    if(!tmp || *tmp != '/' || strstr(tmp, ".."))
         tmp = "/tmp";
     dbg_err_if(u_snprintf(so->path, sizeof so->path, "%s/klin-sess-%lu",
                 tmp, (unsigned long) uid));
