@@ -56,6 +56,11 @@ struct timerm_s
 /* this must be a singleton */
 static timerm_t *timer = NULL;
 
+/* small freelist for talarm_t: every request adds and deletes an idle alarm */
+enum { TALARM_CACHE_MAX = 4 };
+static talarm_t *talarm_cache[TALARM_CACHE_MAX];
+static size_t talarm_ncached = 0;
+
 #ifdef TIMERM_PID_CACHE
 static pid_t timerm_pid = 0;    /* 0 until known, and again in a child */
 
@@ -362,8 +367,14 @@ int timerm_add(int secs, talarm_cb_t cb, void *arg, talarm_t **pa)
     if(timer == NULL)
         dbg_err_if(timerm_create(&timer));
 
-    al = (talarm_t*)u_zalloc(sizeof(talarm_t));
-    dbg_err_if(al == NULL);
+    if(talarm_ncached)
+    {
+        al = talarm_cache[--talarm_ncached];
+        memset(al, 0, sizeof(*al));
+    } else {
+        al = (talarm_t*)u_zalloc(sizeof(talarm_t));
+        dbg_err_if(al == NULL);
+    }
 
     al->timer = timer;
 
@@ -399,7 +410,10 @@ int timerm_del(talarm_t *a)
     if(timer && timerm_alarm_pending(a))
         TAILQ_REMOVE(&timer->alist, a, np);
 
-    U_FREE(a);
+    if(talarm_ncached < TALARM_CACHE_MAX)
+        talarm_cache[talarm_ncached++] = a;
+    else
+        U_FREE(a);
 
     return 0;
 }
