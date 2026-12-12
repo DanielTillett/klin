@@ -147,15 +147,12 @@ err:
 static ssize_t io_ssl_write(io_t *io_, const char *buf, size_t size)
 {
     io_ssl_t *io_ssl = (io_ssl_t *) io_;
-    int64_t deadline;
+    int64_t deadline = 0;
+    int have_deadline = 0;
     int c;
 
     dbg_err_if (io_ssl == NULL);
     dbg_err_if (buf == NULL);
-
-    /* OpenSSL uses a non-blocking socket. All retries of this record
-       share one deadline, whichever direction OpenSSL asks to wait for. */
-    deadline = timerm_deadline(io_->wr_timeout);
 
     /* Hand OpenSSL one record at a time so a bulk write can make
        progress between deadlines; the callers loop on short writes. */
@@ -168,6 +165,15 @@ static ssize_t io_ssl_write(io_t *io_, const char *buf, size_t size)
         if((c = SSL_write(io_ssl->ssl, buf, (int) size)) > 0)
             return c;
 
+        /* All retries of this record share one deadline, whichever
+           direction OpenSSL asks to wait for. */
+        if(!have_deadline)
+        {
+            int saved = errno;
+            deadline = timerm_deadline(io_->wr_timeout);
+            errno = saved;
+            have_deadline = 1;
+        }
         nop_err_if(io_ssl_retry(io_ssl, c, deadline));
     }
 

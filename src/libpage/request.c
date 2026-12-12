@@ -82,7 +82,6 @@ struct request_s
     int data_parsed;            /* request_parse_data() has run ...       */
     int data_rc;                /* ... and returned this                  */
 
-    /* strings, last: request_create() does not zero them */
     char local_addr[256];       /* local address                            */
     char peer_addr[256];        /* peer address                             */
 };
@@ -2561,24 +2560,33 @@ err:
     return ~0;
 }
 
+/* A worker serves one request at a time. Keep its empty header too. */
+static request_t *rq_spare = NULL;
+
 int request_create(http_t *http, request_t **prq)
 {
-    request_t *rq = NULL;
+    request_t *rq;
+    header_t *header;
 
     dbg_return_if (prq == NULL, ~0);
     dbg_return_if (http == NULL, ~0);
 
-    /* zero all but the (512 bytes of) address strings */
-    rq = u_malloc(sizeof(request_t));
-    dbg_err_if(rq == NULL);
-    memset(rq, 0, offsetof(request_t, local_addr));
-    rq->local_addr[0] = rq->peer_addr[0] = '\0';
-
-    dbg_err_if(header_create(&rq->header));
+    if((rq = rq_spare) != NULL)
+    {
+        rq_spare = NULL;
+        header = rq->header;
+    } else {
+        rq = u_malloc(sizeof *rq);
+        dbg_return_if(rq == NULL, ~0);
+        if(header_create(&header))
+        {
+            u_free(rq);
+            return ~0;
+        }
+    }
 
     /* the variable lists are created on first use (request_vars()) */
-
-    rq->http = http;
+    *rq = (request_t){ .http = http, .header = header };
 
     dbg_err_if(request_load_config(rq));
 
@@ -2616,9 +2624,6 @@ int request_free(request_t *rq)
         /* verbatim client request line */
         U_FREE(rq->cli_rq);
 
-        if(rq->header)
-            header_free(rq->header);
-
         if(rq->io)
             io_free(rq->io);
 
@@ -2647,7 +2652,14 @@ int request_free(request_t *rq)
         if(rq->route_params)
             vars_free(rq->route_params);
 
-        U_FREE(rq);
+        if(rq_spare == NULL)
+        {
+            header_clear(rq->header);
+            rq_spare = rq;
+        } else {
+            header_free(rq->header);
+            u_free(rq);
+        }
     }
 
     return 0;

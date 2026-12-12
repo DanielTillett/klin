@@ -24,6 +24,12 @@
 #include <sys/mman.h>
 #endif
 
+/* As in timer.c, pthread_atfork() is in libc on these platforms. */
+#if defined(OS_UNIX) && (defined(__GLIBC__) || defined(__APPLE__))
+#include <pthread.h>
+#define CONNTAB_PID_CACHE
+#endif
+
 enum { PEER_MAX = 64 };
 
 typedef struct {
@@ -41,6 +47,38 @@ typedef struct {
 
 static ct_table_t *ct = NULL;
 static ct_slot_t *mine = NULL;  /* this process's slot */
+
+#ifdef CONNTAB_PID_CACHE
+static pid_t ct_pid = 0;
+
+static void ct_forget_pid(void)
+{
+    ct_pid = 0;
+    mine = NULL;    /* a child must not release its parent's slot */
+}
+#endif
+
+static pid_t ct_getpid(void)
+{
+#ifdef CONNTAB_PID_CACHE
+    static int registered = 0;
+
+    if(ct_pid == 0)
+    {
+        if(!registered)
+        {
+            if(pthread_atfork(NULL, NULL, ct_forget_pid))
+                return getpid();
+            registered = 1;
+        }
+        ct_pid = getpid();
+    }
+
+    return ct_pid;
+#else
+    return getpid();
+#endif
+}
 
 int conntab_class(int per_peer, int streams)
 {
@@ -92,13 +130,14 @@ static int ct_count(int cls, const char *peer, int streams)
 
 int conntab_enter(int cls, const char *peer)
 {
-    pid_t none, me = getpid();
+    pid_t none, me;
     int i;
 
     conntab_leave();
     if(ct == NULL || cls < 0 || cls >= ct->nclass || peer == NULL)
         return 0;
 
+    me = ct_getpid();
     for(i = 0; i < CONNTAB_SLOTS; ++i)
     {
         none = 0;

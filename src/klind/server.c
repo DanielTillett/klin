@@ -806,16 +806,21 @@ static int server_tick(int mode, int secs, int every)
         installed = 1;
     }
 
-    /* stop first: a tick of the old mode pending now is delivered when
-       setitimer() returns, while the mode is still off */
-    server_tick_mode = TICK_OFF;
-    memset(&it, 0, sizeof it);
-    dbg_err_sif(setitimer(ITIMER_REAL, &it, NULL));
+    /* stop first when a previous mode is armed: a tick of the old mode
+       pending now is delivered when setitimer() returns, while the mode
+       is still off */
+    if(server_tick_mode != TICK_OFF)
+    {
+        server_tick_mode = TICK_OFF;
+        memset(&it, 0, sizeof it);
+        dbg_err_sif(setitimer(ITIMER_REAL, &it, NULL));
+    }
 
     if(mode == TICK_OFF)
         return 0;
 
     server_tick_mode = mode;
+    memset(&it, 0, sizeof it);
     it.it_value.tv_sec = secs;
     it.it_interval.tv_sec = every;
     dbg_err_sif(setitimer(ITIMER_REAL, &it, NULL));

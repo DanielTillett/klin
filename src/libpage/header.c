@@ -14,6 +14,7 @@
 #include <klin/header.h>
 #include <klin/http.h>
 #include <klin/utils.h>
+#include "field_internal.h"
 
 /**
  * \ingroup header
@@ -461,29 +462,27 @@ err:
     return ~0;
 }
 
-/* RFC 9110 token characters (a field name) */
-static int header_is_tchar(unsigned char c)
-{
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || (c && strchr("!#$%&'*+-.^_`|~", c));
-}
-
-/* "name: value" with a token name right before the colon, and no control
-   characters but HTAB in the value */
-static int header_line_ok(const char *line, size_t len)
+/* Return the token length and the start of the value, or zero for a bad
+ * line. Check the full span so embedded NULs cannot truncate either part. */
+static size_t header_parse_line(const char *line, size_t len, const char **value)
 {
     const unsigned char *p = (const unsigned char *) line,
-          *end = p + len, *colon = memchr(p, ':', len);
+          *end = p + len, *start = p;
+    size_t nlen;
 
-    if(colon == NULL || colon == p)
+    while(p < end && field_tchar[*p])
+        ++p;
+    if(p == start || p == end || *p != ':')
         return 0;
-    for(; p < colon; ++p)
-        if(!header_is_tchar(*p))
-            return 0;
-    for(++p; p < end; ++p)
+    nlen = p - start;
+    ++p;
+    while(p < end && (*p == ' ' || *p == '\t'))
+        ++p;
+    *value = (const char *) p;
+    for(; p < end; ++p)
         if((*p < 0x20 && *p != '\t') || *p == 0x7f)
             return 0;
-    return 1;
+    return nlen;
 }
 
 /**
@@ -509,14 +508,17 @@ int header_load_request(header_t *h, io_t *io, size_t max_fields,
         size_t max_line, size_t max_size, int *status)
 {
     enum { LINE_BUF = 65536 };
-    char *text = NULL;
-    size_t count = 0, total = 0, len;
+    char sbuf[8192 + 2], *text = sbuf;
+    const char *value;
+    field_t *f = NULL;
+    size_t count = 0, total = 0, len, nlen;
     ssize_t rc;
 
     dbg_err_if(h == NULL || io == NULL || status == NULL);
     *status = 0;
     max_line = U_MIN(U_MAX(max_line, 64), LINE_BUF - 2);
-    dbg_err_if((text = u_malloc(max_line + 2)) == NULL);
+    if(max_line + 2 > sizeof sbuf)
+        dbg_err_if((text = u_malloc(max_line + 2)) == NULL);
 
     for (;;)
     {
@@ -534,7 +536,6 @@ int header_load_request(header_t *h, io_t *io, size_t max_fields,
         nop_err_if(len > max_line || len > max_size - U_MIN(total, max_size));
         total += len;
         *status = HTTP_STATUS_BAD_REQUEST;
-        nop_err_if(memchr(text, '\0', len) != NULL);
         text[--len] = '\0';
         if (len && text[len - 1] == '\r')
             text[--len] = '\0';
@@ -542,17 +543,25 @@ int header_load_request(header_t *h, io_t *io, size_t max_fields,
             break;
         /* obsolete line folding, a bare CR, a blank or another character
            before the colon: each is read differently by some proxies */
-        nop_err_if(!header_line_ok(text, len));
+        nlen = header_parse_line(text, len, &value);
+        nop_err_if(!nlen);
         *status = HTTP_STATUS_HEADER_TOO_LARGE;
         nop_err_if(++count > max_fields);
         *status = HTTP_STATUS_BAD_REQUEST;
-        nop_err_if(header_process_line(h, text, HLM_ADD));
+        nop_err_if(field_create(NULL, NULL, &f));
+        nop_err_if(field_store(f, text, nlen, value, text + len - value));
+        nop_err_if(header_add_field(h, f));
+        f = NULL;
     }
     *status = 0;
-    u_free(text);
+    if(text != sbuf)
+        u_free(text);
     return 0;
 err:
-    U_FREE(text);
+    if(f)
+        field_free(f);
+    if(text != sbuf)
+        U_FREE(text);
     return ~0;
 }
 

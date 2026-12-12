@@ -26,6 +26,9 @@ extern "C" {
 /** alloc sizeof(type) and initialize the io_t object */
 #define io_create(type, pio) io_prv_create(sizeof(type), pio)
 int io_prv_create(size_t dev_sz, io_t **pio);
+#ifdef __linux__
+int io_fd_sendfile(io_t *out, int fd, off_t *left);
+#endif
 
 typedef ssize_t (*io_read_op) (io_t*, char*, size_t);
 typedef ssize_t (*io_write_op) (io_t*, const char*, size_t);

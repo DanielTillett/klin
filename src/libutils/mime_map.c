@@ -7,8 +7,14 @@
  * in the LICENSE file which you have received as part of this distribution.
  */
 
-#include <klin/mime_map.h>
+#include "klin_conf.h"
+#include <string.h>
+#ifdef HAVE_STRINGS
+#include <strings.h>
+#endif
+#include <klin/utils.h>
 
+/* Keep the extensions between the default and the sentinel in strcasecmp order. */
 mime_map_t mime_map[] = {
     /* extension    MIME type         0 or 1 (zippable or not) */
     { " ext not found ", "application/octet-stream",    1 }, 
@@ -31,9 +37,6 @@ mime_map_t mime_map[] = {
     { "cpt",        "application/mac-compactpro",       1 }, 
     { "csh",        "application/x-csh",                1 }, 
     { "css",        "text/css",                         1 }, 
-    { "kl1",        "text/html",                        1 }, 
-    { "klin",       "text/html",                        1 },
-    { "klone",      "text/html",                        1 }, /* old name */
     { "dcr",        "application/x-director",           1 }, 
     { "dir",        "application/x-director",           1 }, 
     { "djv",        "image/vnd.djvu",                   1 }, 
@@ -70,6 +73,9 @@ mime_map_t mime_map[] = {
     { "jpg",        "image/jpeg",                       0 }, 
     { "js",         "application/x-javascript",         1 }, 
     { "kar",        "audio/midi",                       1 }, 
+    { "kl1",        "text/html",                        1 },
+    { "klin",       "text/html",                        1 },
+    { "klone",      "text/html",                        1 }, /* old name */
     { "latex",      "application/x-latex",              1 }, 
     { "lha",        "application/octet-stream",         0 }, 
     { "lzh",        "application/octet-stream",         0 }, 
@@ -171,3 +177,31 @@ mime_map_t mime_map[] = {
     { "zip",        "application/zip",                  0 },
     { 0,            0,                                  0 }
 };
+
+/**
+ * \ingroup ut
+ * \brief   Find a file's MIME map by extension, or the default on a miss.
+ */
+const mime_map_t *u_get_mime_map(const char *file_name)
+{
+    const char *ext;
+    size_t lo = 1, hi = sizeof mime_map / sizeof mime_map[0] - 1;
+
+    if(!file_name || !(ext = strrchr(file_name, '.')))
+        return mime_map;
+    ++ext;
+
+    while(lo < hi)
+    {
+        size_t mid = lo + (hi - lo) / 2;
+        int cmp = strcasecmp(ext, mime_map[mid].ext);
+
+        if(cmp == 0)
+            return &mime_map[mid];
+        if(cmp < 0)
+            hi = mid;
+        else
+            lo = mid + 1;
+    }
+    return mime_map;
+}

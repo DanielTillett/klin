@@ -19,12 +19,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include <u/libu.h>
+#include <klin/conntab.h>
 #include <klin/emb.h>
 #include <klin/field.h>
 #include <klin/header.h>
+#include <klin/http.h>
 #include <klin/dypage.h>
 #include <klin/io.h>
 #include <klin/ioprv.h>
@@ -175,6 +178,58 @@ static int load(const char *text, size_t len, header_t **ph)
     return rc;
 }
 
+static void test_mime_map(void)
+{
+    const mime_map_t *mm;
+    char name[64];
+
+    CHECK(!strcmp(u_guess_mime_type("page.kl1"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("page.klin"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("page.klone"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("index.html"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("style.css"), "text/css"));
+    CHECK(!strcmp(u_guess_mime_type("app.min.js"), "application/x-javascript"));
+    CHECK(!strcmp(u_guess_mime_type("img.png"), "image/png"));
+    CHECK(!strcmp(u_guess_mime_type("img.PNG"), "image/png"));
+    CHECK(!strcmp(u_guess_mime_type("page.KlIn"), "text/html"));
+    CHECK(!strcmp(u_guess_mime_type("file.unknown"), "application/octet-stream"));
+    CHECK(u_get_mime_map(NULL) == mime_map);
+    CHECK(u_get_mime_map("file") == mime_map);
+    CHECK(u_get_mime_map("file.") == mime_map);
+    CHECK(u_get_mime_map("file.zzz") == mime_map);
+
+    /* The lookup must return the original entry, including its compression flag. */
+    for(mm = mime_map + 1; mm->ext; ++mm)
+    {
+        if(mm > mime_map + 1)
+            CHECK(strcasecmp(mm[-1].ext, mm->ext) < 0);
+        snprintf(name, sizeof name, "test.%s", mm->ext);
+        CHECK(u_get_mime_map(name) == mm);
+    }
+}
+
+static void test_conntab_fork(void)
+{
+    int cls = conntab_class(1, 0), status;
+    pid_t pid;
+
+    CHECK(cls >= 0);
+    CHECK(conntab_enter(cls, "peer") == 0);  /* prime the parent's pid */
+    conntab_leave();
+    pid = fork();
+    if(pid == 0)
+        _exit(conntab_enter(cls, "peer") != 0);  /* leave the slot occupied */
+    CHECK(pid > 0);
+    if(pid < 0)
+        return;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+            WEXITSTATUS(status) == 0);
+    CHECK(conntab_enter(cls, "peer") != 0);
+    conntab_reap(pid);
+    CHECK(conntab_enter(cls, "peer") == 0);
+    conntab_leave();
+}
+
 static void test_header_fields(void)
 {
     static const char text[] = "Host: x\r\nCookie: a=1\r\nConnection: "
@@ -273,6 +328,101 @@ static void test_header_limits(void)
     header_free(h);
 }
 
+static void check_request_header(header_t *h, const char *text, size_t len,
+        size_t max_line, int expected)
+{
+    io_t *io = NULL;
+    int status = -1, rc;
+
+    header_clear(h);
+    CHECK(io_mem_create((char *) text, len, 0, &io) == 0);
+    rc = header_load_request(h, io, 256, max_line, 65536, &status);
+    CHECK((rc == 0) == (expected == 0) && status == expected);
+    io_free(io);
+}
+
+static void test_request_headers(void)
+{
+    static const char valid[] = "X:\t  a:b\t\x80 \r\nx: \t\n\n";
+    static const char nul[] = "X: a\0b\r\n\r\n";
+    static const char *bad[] = {
+        ": v", "Name", " X: v", "X : v", "X: a\rb", "X: \x1f", "X: \x7f"
+    };
+    static const char tokens[] = "abcdefghijklmnopqrstuvwxyz"
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~";
+    header_t *h = NULL, *other;
+    field_t *f = NULL;
+    char line[] = "X?: v\r\n\r\n", name[] = "?", buf[32], *long_line;
+    size_t i, len;
+
+    CHECK(header_create(&h) == 0);
+    CHECK(field_create(NULL, NULL, &f) == 0);
+    for(i = 0; i < 256; ++i)
+    {
+        int token = i != 0 && strchr(tokens, (int) i) != NULL;
+
+        name[0] = line[1] = (char) i;
+        CHECK((field_set(f, name, "v") == 0) == token);
+        /* A colon here ends the name and starts a value of ": v". */
+        check_request_header(h, line, sizeof line - 1, 8192,
+                token || i == ':' ? 0 : HTTP_STATUS_BAD_REQUEST);
+    }
+    for(i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+    {
+        CHECK(field_set_from_line(f, bad[i]) != 0);
+        snprintf(buf, sizeof buf, "%s\r\n\r\n", bad[i]);
+        other = NULL;
+        CHECK(load(buf, strlen(buf), &other) != 0);
+        header_free(other);
+        check_request_header(h, buf, strlen(buf), 8192, HTTP_STATUS_BAD_REQUEST);
+    }
+    field_free(f);
+    check_request_header(h, nul, sizeof nul - 1, 8192, HTTP_STATUS_BAD_REQUEST);
+    check_request_header(h, valid, sizeof valid - 1, 8192, 0);
+    CHECK(header_count_field(h, "X") == 2);
+    CHECK(!strcmp(field_get_value(header_get_fieldn(h, 0)), "a:b\t\x80 "));
+    CHECK(!strcmp(field_get_value(header_get_fieldn(h, 1)), ""));
+
+    /* Exact limit and one byte over, on both stack and heap. */
+    for(i = 8192; i <= 8193; ++i)
+    {
+        long_line = make_lines(i, 1, &len);
+        check_request_header(h, long_line, len, i, 0);
+        CHECK(header_field_count(h) == 1 &&
+                strlen(header_get_field_value(h, "X")) == i - 5);
+        free(long_line);
+        long_line = make_lines(i + 1, 1, &len);
+        check_request_header(h, long_line, len, i, HTTP_STATUS_HEADER_TOO_LARGE);
+        free(long_line);
+    }
+    header_free(h);
+}
+
+static void test_rfc822_dates(void)
+{
+    static const struct {
+        time_t ts;
+        const char *date;
+    } dates[] = {
+        { 0, "Thu, 01 Jan 1970 00:00:00 GMT" },
+        { 784111777, "Sun, 06 Nov 1994 08:49:37 GMT" },
+        { 946684800, "Sat, 01 Jan 2000 00:00:00 GMT" }
+    };
+    /* Fill both slots, alternate hits, then evict and revisit each date. */
+    static const unsigned order[] = { 0, 1, 0, 1, 2, 2, 1, 0, 2 };
+    char buf[RFC822_DATE_BUFSZ];
+    size_t i;
+
+    for(i = 0; i < sizeof order / sizeof order[0]; ++i)
+    {
+        unsigned n = order[i];
+        memset(buf, 'x', sizeof buf);
+        CHECK(u_tt_to_rfc822(buf, dates[n].ts) == 0 &&
+                !memcmp(buf, dates[n].date, strlen(dates[n].date) + 1));
+    }
+    CHECK(u_tt_to_rfc822(NULL, 0) != 0);
+}
+
 static void test_field_reuse(void)
 {
     char longer[300];
@@ -363,6 +513,86 @@ static void test_timer(void)
     close(p[1]);
 }
 
+static int on_io_close(talarm_t *al, void *arg)
+{
+    (void) al;
+    return io_close(arg);
+}
+
+/* A ready socket must not bypass an alarm that has already expired. */
+static void test_expired_fd_alarm(void)
+{
+    int fd[2], writing;
+    io_t *io = NULL;
+    talarm_t *a = NULL;
+    char byte;
+
+    for(writing = 0; writing <= 1; ++writing)
+    {
+        if(socketpair(AF_UNIX, SOCK_STREAM, 0, fd))
+        {
+            CHECK(!"create ready socket");
+            return;
+        }
+        if(io_fd_create(fd[0], IO_FD_CLOSE | IO_FD_EOF_ON_CLOSE, &io))
+        {
+            CHECK(!"wrap ready socket");
+            close(fd[0]);
+            close(fd[1]);
+            return;
+        }
+        CHECK(write(fd[1], "x", 1) == 1);
+        CHECK(timerm_add(0, on_io_close, io, &a) == 0);
+        if(writing)
+        {
+            io_set_write_timeout(io, 1);
+            CHECK(io->write(io, "y", 1) == -1);
+        }
+        else
+            CHECK(io->read(io, &byte, 1) == 0);
+        CHECK(io_fd_get_d(io) == -1 && !timerm_armed());
+        CHECK(timerm_del(a) == 0);
+        io_free(io);
+        close(fd[1]);
+    }
+}
+
+static void test_timed_pipe(void)
+{
+    io_t *in = NULL, *out = NULL;
+    talarm_t *a = NULL;
+    int fd[2], i;
+    char byte;
+
+    if(pipe(fd))
+    {
+        CHECK(!"create timed pipe");
+        return;
+    }
+    if(io_fd_create(fd[0], IO_FD_CLOSE, &in) ||
+            io_fd_create(fd[1], IO_FD_CLOSE, &out))
+    {
+        CHECK(!"wrap timed pipe");
+        if(in)
+            io_free(in);
+        else
+            close(fd[0]);
+        close(fd[1]);
+        return;
+    }
+    CHECK(timerm_add(5, on_io_close, in, &a) == 0);
+    for(i = 0; i < 2; ++i)
+    {
+        CHECK(out->write(out, "p", 1) == 1);
+        CHECK(!(fcntl(fd[1], F_GETFL) & O_NONBLOCK));
+        CHECK(in->read(in, &byte, 1) == 1 && byte == 'p');
+    }
+    CHECK(timerm_armed());
+    CHECK(timerm_del(a) == 0);
+    io_free(in);
+    io_free(out);
+}
+
 static void test_timed_fd_write(void)
 {
     int fd[2], flags;
@@ -392,6 +622,43 @@ static void test_timed_fd_write(void)
     CHECK(read(fd[1], &got, 1) == 1 && got == 'x');
     close(fd[1]);
 }
+
+#ifdef __linux__
+/* A buffered header must precede the file. Stop at the advertised length
+   on the first send, then report the shortfall at EOF on the second. */
+static void test_fd_sendfile(void)
+{
+    char path[] = "/tmp/klin-sendfile-XXXXXX", got[5];
+    int fd = mkstemp(path), pair[2] = { -1, -1 };
+    io_t *out = NULL;
+    off_t left = 2;
+
+    CHECK(fd >= 0);
+    if(fd < 0)
+        return;
+    unlink(path);
+    CHECK(write(fd, "abc", 3) == 3 && lseek(fd, 0, SEEK_SET) == 0);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0 &&
+            io_fd_create(pair[0], IO_FD_CLOSE, &out) == 0);
+    if(out)
+    {
+        io_set_write_timeout(out, 1);
+        CHECK(io_write(out, "H", 1) == 1);
+        CHECK(io_fd_sendfile(out, fd, &left) == 0 && left == 0);
+        CHECK(lseek(fd, 0, SEEK_CUR) == 2);
+        CHECK((fcntl(pair[0], F_GETFL) & O_NONBLOCK) == 0);
+        left = 2;
+        CHECK(io_fd_sendfile(out, fd, &left) == 0 && left == 1);
+        io_free(out);
+        CHECK(recv(pair[1], got, sizeof got, MSG_WAITALL) == 4 &&
+                !memcmp(got, "Habc", 4));
+    } else if(pair[0] >= 0)
+        close(pair[0]);
+    if(pair[1] >= 0)
+        close(pair[1]);
+    close(fd);
+}
+#endif
 
 /* an armed alarm (a CGI's timeout) still runs while a write with no
    deadline of its own waits for a peer that stopped reading: here it
@@ -1227,6 +1494,92 @@ static void test_http_term(http_t *http)
         u_config_free(http->config);
 }
 
+static void test_request_response_reuse(void)
+{
+    char post[] = "POST /first?old=1 HTTP/1.1\r\nHost: localhost\r\n"
+        "Cookie: sid=private\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+        "Content-Length: 3\r\n\r\nx=2";
+    char get[] = "GET /second?new=3 HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    char out[64];
+    http_t http = { 0 };
+    request_t *rq = NULL, *first_rq;
+    response_t *rs = NULL, *first_rs;
+    header_t *in_header, *out_header;
+    io_t *io = NULL;
+
+    if(test_http_init(&http, NULL) || request_create(&http, &rq) ||
+            response_create(&http, &rs) ||
+            io_mem_create(post, sizeof post - 1, 0, &io))
+        goto fail;
+    request_bind(rq, io);
+    if(io_mem_create(out, sizeof out, 0, &io))
+        goto fail;
+    response_bind(rs, io);
+    first_rq = rq;
+    first_rs = rs;
+    in_header = request_get_header(rq);
+    out_header = response_get_header(rs);
+
+    CHECK(request_parse_header(rq, NULL, NULL) == 0);
+    CHECK(request_parse_data(rq) == 0);
+    CHECK(request_get_cookie(rq, "sid") && request_get_arg(rq, "x"));
+    CHECK(request_set_addr(rq, "127.0.0.1") == 0);
+    CHECK(request_set_peer_addr(rq, "127.0.0.2") == 0);
+    request_set_auth(rq, "user", &http, 1);
+    CHECK(request_add_route_param(rq, "id", "42", 2) == 0);
+    CHECK(header_get_fieldn(in_header, 1) != NULL);
+    CHECK(response_set_status(rs, 201) == 0);
+    response_set_method(rs, HM_POST);
+    response_set_keep_alive(rs, 1, 1);
+    CHECK(response_set_field(rs, "Set-Cookie", "sid=private") == 0);
+    CHECK(response_set_streaming(rs) == 0);
+    CHECK(response_set_body_framing(rs, -1, 1) == 0);
+    response_set_header_sent(rs);
+    CHECK(response_is_chunked(rs) && response_get_keep_alive(rs));
+    CHECK(header_get_fieldn(out_header, 1) != NULL);
+    request_free(rq);
+    response_free(rs);
+    rq = NULL;
+    rs = NULL;
+
+    if(request_create(&http, &rq) || response_create(&http, &rs))
+        goto fail;
+    CHECK(rq == first_rq && request_get_header(rq) == in_header);
+    CHECK(rs == first_rs && response_get_header(rs) == out_header);
+    CHECK(header_field_count(request_get_header(rq)) == 0);
+    CHECK(header_field_count(response_get_header(rs)) == 0);
+    CHECK(!request_io(rq) && !response_io(rs));
+    CHECK(!*request_get_addr(rq) && !*request_get_peer_addr(rq));
+    CHECK(!request_get_auth_user(rq) && !request_get_auth_realm(rq) &&
+            !request_get_auth_stale(rq));
+    CHECK(!request_get_route_param(rq, "id") && !request_get_cookie(rq, "sid"));
+    CHECK(!request_get_uri(rq) && !request_get_protocol(rq) &&
+            !request_get_client_request(rq) && !request_get_query_string(rq));
+    CHECK(request_get_method(rq) == HM_UNKNOWN && request_get_content_length(rq) == 0);
+    CHECK(response_get_status(rs) == 0 && response_get_method(rs) == HM_UNKNOWN);
+    CHECK(!response_header_sent(rs) && !response_is_streaming(rs) &&
+            !response_get_keep_alive(rs) && !response_is_chunked(rs));
+
+    if(io_mem_create(get, sizeof get - 1, 0, &io))
+        goto fail;
+    request_bind(rq, io);
+    CHECK(request_parse_header(rq, NULL, NULL) == 0);
+    CHECK(request_parse_data(rq) == 0);
+    CHECK(request_get_arg(rq, "new") && !request_get_arg(rq, "old") &&
+            !request_get_arg(rq, "x"));
+    CHECK(response_set_body_framing(rs, 0, 1) == 0);
+    CHECK(response_get_field(rs, "Content-Length") != NULL);
+    goto end;
+fail:
+    CHECK(!"create request/response reuse fixture");
+end:
+    if(rq)
+        request_free(rq);
+    if(rs)
+        response_free(rs);
+    test_http_term(&http);
+}
+
 static void check_request_args(http_t *http, const char *method,
         const char *query, const char *type, const char *body,
         int status, size_t get, size_t post, size_t uploads)
@@ -1840,6 +2193,8 @@ static void test_atoi_zero(void)
 int main(void)
 {
     test_io_read_codecs();
+    test_mime_map();
+    test_conntab_fork();
     test_atoi_zero();
     test_config_parser();
 #ifdef HAVE_LIBZ
@@ -1847,7 +2202,10 @@ int main(void)
 #endif
     test_header_fields();
     test_header_limits();
+    test_request_headers();
+    test_rfc822_dates();
     test_large_vars();
+    test_request_response_reuse();
     test_request_arg_limit();
     test_large_forms();
     test_output_after_dynamic_page(0);
@@ -1859,7 +2217,12 @@ int main(void)
     test_memory_session_ppc();
     test_field_reuse();
     test_timer();
+    test_expired_fd_alarm();
+    test_timed_pipe();
     test_timed_fd_write();
+#ifdef __linux__
+    test_fd_sendfile();
+#endif
     test_alarm_during_write();
     test_embedded_resources();
     test_translate();
