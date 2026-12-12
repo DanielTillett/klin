@@ -540,27 +540,50 @@ static int http_load_sec_headers(http_t *h, vhost_t *vhost)
     return 0;
 }
 
+static int http_default_field(response_t *rs, header_t *append_to,
+        const char *name, const char *value)
+{
+    field_t *f = NULL;
+
+    if(!append_to)
+        return response_set_field(rs, name, value);
+
+    dbg_err_if(value == NULL);
+    dbg_err_if(field_create(name, value, &f));
+    dbg_err_if(header_add_field(append_to, f));
+    return 0;
+err:
+    if(f)
+        field_free(f);
+    return ~0;
+}
+
 static int http_add_default_header(http_t *h, request_t *rq, response_t *rs)
 {
     size_t i;
     vhost_t *vhost;
-    time_t now;
+    header_t *append_to;
+    char date[RFC822_DATE_BUFSZ];
 
     dbg_err_if (h == NULL);
     dbg_err_if (rs == NULL);
     
     dbg_err_if((vhost = http_get_vhost(h, rq)) == NULL);
 
-    /* set server signature */
-    dbg_err_if(response_set_field(rs, "Server", vhost->server_sig));
+    /* Defaults have distinct names. Only a pre-populated header (e.g. a
+       redirect) needs a lookup to replace existing fields. */
+    append_to = response_get_header(rs);
+    if(header_field_count(append_to))
+        append_to = NULL;
 
-    now = time(NULL);
-    dbg_err_if(response_set_date(rs, now));
+    dbg_err_if(http_default_field(rs, append_to, "Server", vhost->server_sig));
+    dbg_err_if(u_tt_to_rfc822(date, time(NULL)));
+    dbg_err_if(http_default_field(rs, append_to, "Date", date));
 
     for(i = 0; i < VHOST_SEC_HEADERS; ++i)
         if(vhost->sec_header[i])
-            dbg_err_if(response_set_field(rs, http_sec_headers[i].name,
-                        vhost->sec_header[i]));
+            dbg_err_if(http_default_field(rs, append_to,
+                        http_sec_headers[i].name, vhost->sec_header[i]));
 
     return 0;
 err:
