@@ -116,9 +116,13 @@ The other calls work on an accepted connection.
 
 Protocol errors close the connection with the RFC's code. Klin uses 1002
 for an unmasked frame, a reserved bit set (no extension, such as
-compression, is offered), an unknown opcode, a control frame that is
-longer than 125 bytes or fragmented, and a broken fragment sequence. It
-uses 1007 for text that is not valid UTF-8.
+compression, is offered), an unknown opcode, non-minimal extended payload
+lengths or a 64-bit length with its high bit set, a control frame that is
+longer than 125 bytes or fragmented, a 1-byte close frame, an invalid
+close status code, and a broken fragment sequence. It uses 1007 for text
+or close reasons that are not valid UTF-8, 1008 for more than 16
+consecutive control frames in a single receive call, and 1009 for messages
+over `max` bytes or 512 fragments.
 
 ## Origin
 
@@ -128,20 +132,22 @@ could open a connection to your device and use the logged-in user's
 session. That is cross-site WebSocket hijacking.
 
 So, unless the page passes `WS_ANY_ORIGIN`, `ws_accept()` refuses with 403
-any handshake whose `Origin` names another host. It compares the host and
-port in `Origin` (everything after the `://`) with the `Host` header,
-ignoring case. The scheme is not compared. The comparison is of the text
-as sent, so `Origin: https://dev:443` does not match `Host: dev`. A
-handshake with no `Origin` at all, which is what clients other than
-browsers normally send, is accepted. I would leave the check on for any
-device that keeps a login session. If you do pass `WS_ANY_ORIGIN`, the
-page must check `request_get_field_value(rq, "Origin")` itself.
+any handshake with duplicate `Origin` fields or whose `Origin` names
+another scheme or host: `https://` is required over TLS and `http://` over
+plain HTTP, and the host and port are compared with the `Host` header,
+ignoring case. The comparison is of the text as sent, so
+`Origin: https://dev:443` does not match `Host: dev`. A handshake with no
+`Origin` at all, which is what clients other than browsers normally send,
+is accepted. I would leave the check on for any device that keeps a login
+session. If you do pass `WS_ANY_ORIGIN`, the page must check
+`request_get_field_value(rq, "Origin")` itself.
 
 ## Timeouts and workers
 
-A frame must arrive whole, and a frame sent must be taken by the client,
-within 30 s; otherwise the connection is closed. That stops a client that
-stalls half way through a frame from holding a worker.
+A whole message (from its first frame through its final fragment, including
+interleaved control frames) must arrive, and each frame sent must be taken
+by the client, within 30 s; otherwise the connection is closed. That stops
+a client that stalls or trickles fragments from holding a worker.
 
 **A WebSocket holds its connection, and a worker, for as long as it
 lasts.** In the prefork model the watchdog asks the parent for another

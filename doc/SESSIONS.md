@@ -17,9 +17,9 @@ session state at all.
 
 | | `memory` | `file` | `client` |
 |---|---|---|---|
-| Where the data lives | In klind's memory (the parent process under prefork) | One file per session in `file.path` (default `/tmp`, or the system temporary path on Windows) | In the browser's cookies |
-| Size limit | `memory.limit` bytes in total and `memory.max_count` sessions (both 0, unbounded, by default); under prefork each session must also fit one PPC message, 7,928 bytes serialised | None set by Klin | The sealed data travels hex-encoded in one cookie of at most 4,096 bytes, so roughly 2 KB serialised |
-| Encryption | Optional (`encrypt yes`: AES-256-CBC, key drawn at startup) | Optional, as for memory | Always: AES-256-GCM, which also authenticates the data |
+| Where the data lives | In klind's memory (the parent process under prefork) | One file per session in `file.path` (default a private `0700` per-UID directory under `$TMPDIR`/`/tmp` on Unix, or the system temporary path on Windows) | In the browser's cookies |
+| Size limit | `memory.limit` bytes in total (default 16 MiB) and `memory.max_count` sessions (default 10,000; 0 for unbounded); under prefork each session must also fit one PPC message, 7,928 bytes serialised | None set by Klin | The sealed data travels hex-encoded in one cookie of at most 4,096 bytes, so roughly 2 KB serialised |
+| Encryption | Optional (`encrypt yes`: AES-256-GCM, key drawn at startup) | Optional, as for memory | Always: AES-256-GCM, which also authenticates the data |
 | Survives a restart | No | Yes, unless `encrypt` is on (the key is new each start) | No (the keys are drawn when klind starts) |
 | Works across prefork workers | Yes, through the parent | Yes, through the file system | Yes |
 | Needs | Nothing extra | A writable directory | A build with OpenSSL |
@@ -77,7 +77,12 @@ The iterative model keeps the sessions in its single process.
 
 ### File sessions
 
-Each session is a file named `klin_sess_<id>_<address>` in `file.path`.
+Each session is stored under `file.path` (by default a private `0700`
+per-UID directory `$TMPDIR/klin-sess-<uid>` or `/tmp/klin-sess-<uid>` on
+Unix, checked for ownership and permissions) in a `0600` file named using
+the SHA-256 hash of the session id (so directory listings never expose
+bearer session ids), written via an exclusive temporary file and atomic
+rename, and opened with `O_NOFOLLOW` and regular-file/owner verification.
 An expired file is removed when its session is next presented. Klin does
 not sweep the directory, so files of sessions that are never seen again
 stay until something else cleans `file.path`. On a small tmpfs, keep that
@@ -122,11 +127,11 @@ grant nothing if that fails:
 
 `check_password()` stands for your own check, declared in a `<%! %>`
 block. `session_regenerate_id()` returns 0 on success. The data is kept,
-and for file and memory sessions Klin attempts to remove the copy stored
-under the old id. The result of that removal is discarded, so a failed
-removal does not make the call fail and the old copy can survive until it
-expires. Call it before the page prints anything, because the new id goes
-out in a cookie.
+`KLIN_CSRF_TOKEN` is rotated, and for file and memory sessions Klin
+attempts to remove the copy stored under the old id. The result of that
+removal is discarded, so a failed removal does not make the call fail and
+the old copy can survive until it expires. Call it before the page prints
+anything, because the new id goes out in a cookie.
 
 Client sessions have nothing stored on the server to remove. An old set of
 cookies stays valid until its timeouts, as with any session kept by the
@@ -159,12 +164,14 @@ stateDiagram-v2
     Ended --> [*]
 ```
 
-The creation time is kept in the session as the variable
-`KLIN_SESSION_CREATED`, in whole seconds. A session saved before 4.0
-starts counting when it is first loaded. When a session ends, its stored
-copy and cookie go, and the same request may start a new session. Memory
-sessions past the idle timeout are also swept from the store on writes, at
-most once a minute.
+The creation time is kept in the session as the internal variable
+`KLIN_SESSION_CREATED`, in whole seconds. Internal `KLIN_*` session keys
+(`KLIN_SESSION_CREATED`, `KLIN_CSRF_TOKEN`, `KLIN_CIPHER_KEY`, and legacy
+`KLONE_CIPHER_KEY`) are reserved and rejected by `session_set()` and
+`session_del()`. A session saved before 4.0 starts counting when it is
+first loaded. When a session ends, its stored copy and cookie go, and the
+same request may start a new session. Memory sessions past the idle
+timeout are also swept from the store on writes, at most once a minute.
 
 ## Client sessions
 
@@ -190,11 +197,9 @@ Call `session_remove()` before the headers go out. If klind cannot prepare
 the deletion cookies, the call returns an error and the browser keeps
 its existing session cookies.
 
-Sessions in the format before 4.0 (AES-256-CBC, then an HMAC in
-`KL1_CLISES_HMAC`, with the IV in `KL1_CLISES_IV`) are still read in 4.x
-and rewritten in the new format. 5.0 removes that. The keys of both are
-drawn when klind starts, so in practice only sessions made by the running
-server can be in the old format.
+Only the AES-256-GCM format is accepted; the legacy pre-4.0 CBC/HMAC
+client session cookies (`KL1_CLISES_HMAC`, `KL1_CLISES_IV`) are no longer
+accepted and are cleared on save.
 
 ## CSRF
 
@@ -216,9 +221,11 @@ form shown before login, set a variable first:
   ...
 ```
 
-It can also send the token in an `X-CSRF-Token` header field. The page
-that acts on the request checks it first. `session_csrf_check()` returns
-0 when the request may go ahead:
+It can also send the token in an `X-CSRF-Token` header field. Query-string
+parameters (`?csrf_token=...`) are not accepted: only the `X-CSRF-Token`
+header or a POST form body field is checked. The page that acts on the
+request checks it first. `session_csrf_check()` returns 0 when the request
+may go ahead:
 
 ```html
 <%

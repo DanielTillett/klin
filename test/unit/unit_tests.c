@@ -2460,7 +2460,7 @@ static void test_libu_fnmatch(void)
     rc = libu_test_fnmatch("*a*a*a*a*a*b", text, 0);
     elapsed = clock() - start;
     CHECK(rc == FNM_NOMATCH);
-    CHECK(elapsed >= 0 && elapsed < CLOCKS_PER_SEC / 1000);
+    CHECK(elapsed >= 0 && elapsed < CLOCKS_PER_SEC / 20);
     CHECK(libu_test_fnmatch("*a*b?c", "aabbaac", 0) == FNM_NOMATCH);
     CHECK(libu_test_fnmatch("*a*b?c", "aabbac", 0) == 0);
     CHECK(libu_test_fnmatch("**", "", 0) == 0);

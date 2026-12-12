@@ -132,10 +132,12 @@ wiped when freed, not through stdio.
 It signs requests shaped like what a TLS handshake asks for, and nothing
 else:
 
-- a SHA-1, SHA-224, SHA-256, SHA-384 or SHA-512 digest of the right length;
-- for RSA, PKCS #1 v1.5 or PSS (probabilistic signature scheme) padding,
-  with a PSS salt length and MGF1 (mask generation function) digest that
-  TLS uses.
+- a SHA-1, SHA-224, SHA-256, SHA-384 or SHA-512 digest of the right length
+  under TLS 1.2; under `tls_min_version 1.3`, only SHA-256, SHA-384 and
+  SHA-512 are accepted;
+- for RSA, PKCS #1 v1.5 (TLS 1.2 only) or PSS (probabilistic signature
+  scheme) padding, with PSS salt length matching the digest length and MGF1
+  (mask generation function) digest matching the digest.
 
 Raw RSA, other paddings and digests, and data of the wrong length are
 refused. It checks the form of a request only: it cannot tell whether the
@@ -156,9 +158,10 @@ supported. Any other key type stops klind at startup; set
 `key_manager no` for those.
 
 For each signature the worker creates a socket pair, sends the request
-and one end of the pair over the control socket that every klind process
-inherited, and waits up to 5 s for the answer on the other end. The
-control socket is closed on exec, so CGI scripts do not inherit it.
+and one end of the pair over its server's control socket (after fork each
+worker closes all other servers' key-manager sockets), and waits up to 5 s
+for the answer on the other end. The control socket is closed on exec, so
+CGI scripts do not inherit it.
 
 ### TLS 1.2 RSA key exchange is off
 
@@ -218,11 +221,11 @@ external key file itself, so klind's memory does not contain that key.
 and every process it started (Linux, /proc) for the private key, and
 expects to find it in the key managers only. The setup is two servers
 sharing the key, one of them with client certificates, which is the case
-that leaked. Run as an ordinary user, the tests also check that they
-cannot open the key managers' memory at all. Run as root, they can read
-every process, so they check where the key is and then, separately, start
-klind as `nobody` and confirm that `nobody` can open a worker's memory but
-not the key manager's.
+that leaked. Run as an ordinary user, the tests also check that they cannot open klind,
+worker or key-manager memory at all (release builds mark all of them
+undumpable). Run as root, they check where the key is and then,
+separately, start klind as `nobody` and confirm that `nobody` cannot open
+their memory.
 
 A test page also asks the key manager, as a compromised worker could,
 for MD5, no digest, raw RSA, a digest of the wrong length and X9.31

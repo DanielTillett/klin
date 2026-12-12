@@ -17,13 +17,13 @@ user
 {
     name alice
     roles
-    password pbkdf2-sha256$100000$...$...
+    password pbkdf2-sha256$600000$...$...
     digest SHA-256 6f1c...e0 Private Area
 }
 ```
 
-- **password** is a salted PBKDF2-SHA256 hash (100000 iterations, `-n` to
-  change), checked by Basic authentication.
+- **password** is a salted PBKDF2-SHA256 hash (600,000 iterations by default,
+  `-n` to change, minimum 10,000), checked by Basic authentication.
 - **digest** is what Digest authentication needs, H(user:realm:password),
   one line per realm (`-r`, repeatable) and algorithm (`-m` adds MD5 lines
   for old clients). Like Apache's htdigest file, it is
@@ -41,7 +41,7 @@ password, and klind stops. The rest of the hash is checked only when a
 Basic login is verified, so a hash with the right prefix but a broken
 body starts cleanly and then fails every Basic login for that user. A
 hash made by another tool works if it has exactly the layout the klin
-tool writes: `pbkdf2-sha256$`, the iteration count (1 to 100,000,000),
+tool writes: `pbkdf2-sha256$`, the iteration count (10,000 to 100,000,000),
 `$`, a 16-byte salt, `$` and a 32-byte PBKDF2-SHA256 key, salt and key
 both in standard Base64 with padding. A hash that differs in any of
 these, for example one using unpadded Base64 or `.` in place of `+`,
@@ -75,10 +75,10 @@ auth
 ```
 
 The realms of the vhost that serves the request are tried in order, and
-the first with a matching path applies. They match the FILENAME, after
-index selection, without the PATH_INFO and before routing, as the access
-rules ([ACCESS](ACCESS.md)) do; [Which path each check
-sees](ROUTES.md#which-path-each-check-sees) defines those terms.
+the first with a matching path applies. They match the full normalised
+request path (FILENAME plus PATH_INFO), after index selection and before
+routing, as the access rules ([ACCESS](ACCESS.md)) do; [Which path each
+check sees](ROUTES.md#which-path-each-check-sees) defines those terms.
 
 Patterns use fnmatch(3) with no flags, so `*` also matches `/`.
 `/admin/*` covers `/admin/` and everything below it, but not `/admin`

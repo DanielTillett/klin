@@ -136,7 +136,7 @@ static void usage(void)
 "       passwd OPTIONS user\n"
 "         -r realm    also write the Digest hashes for this realm (*)\n"
 "         -m          also write MD5 Digest hashes (for old clients)\n"
-"         -n count    PBKDF2 iterations (default 100000)\n"
+"         -n count    PBKDF2 iterations (default 600000, minimum 10000)\n"
 "         user        user name; the password is the first line of stdin\n"
 "                     (see doc/AUTH.md)\n"
 #endif
@@ -234,7 +234,7 @@ static int parse_opt(int argc, char **argv)
             break;
         case 'n': /* passwd: PBKDF2 iterations */
             ctx->iterations = strtoul(optarg, NULL, 10);
-            klin_die_if(ctx->iterations < 1 || ctx->iterations > 100000000,
+            klin_die_if(ctx->iterations < 10000 || ctx->iterations > 100000000,
                     "bad iteration count");
             break;
 #endif

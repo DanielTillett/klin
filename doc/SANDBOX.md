@@ -29,10 +29,10 @@ writes logs. Each process gets this much (Linux defaults):
 |---|---|---|---|---|
 | seccomp filter (Linux) | none | worker list | worker list + fork, exec, wait | short list |
 | new sockets | unrestricted | UNIX, IPv4, IPv6 | UNIX, IPv4, IPv6 | none (uses its control socket) |
-| W+X memory | unrestricted | refused | refused | mmap unchecked, no mprotect |
+| W+X / exec memory | unrestricted | `PROT_EXEC` refused | W+X refused | mmap unchecked, no mprotect |
 | may signal | unrestricted | itself only | anyone but klind, the key managers, klind's process group and broadcast (`-1`) | nobody |
-| resource limits | its own | `worker_max_memory`, `worker_max_files`, `worker_max_procs` | the same | `RLIMIT_CORE` 0 |
-| undumpable | no | no | no | yes (Linux) |
+| resource limits | `RLIMIT_CORE` 0 | `worker_max_memory`, `worker_max_files`, `worker_max_procs`, `RLIMIT_CORE` 0 | the same | `RLIMIT_CORE` 0 |
+| undumpable | yes (Linux, release) | yes (Linux, release) | yes (Linux, release) | yes (Linux) |
 
 The worker limits default to 1024 MB of address space (`RLIMIT_AS`), 1024
 open files (`RLIMIT_NOFILE`) and the model's maximum workers
@@ -62,7 +62,7 @@ setuid/setgid family and capset, module loading, kexec, bpf,
 perf_event_open, keyctl and the other key calls, unshare and setns
 (namespaces), userfaultfd, personality, reboot, swap, acct, clock and
 time setting, syslog, quotactl, open_by_handle_at and name_to_handle_at,
-fanotify_init, vhangup, iopl and ioperm. The process is killed with
+fanotify_init, vhangup, iopl, ioperm and `io_uring_*`. The process is killed with
 SIGSYS. Under prefork, klind starts new workers as it needs them; under
 fork, the next connection gets a new one anyway.
 
@@ -98,9 +98,12 @@ otherwise, unless you name them in `sandbox_allow` (see the table below):
 
 - `socket` may make UNIX, IPv4 and IPv6 sockets only (not netlink, packet,
   vsock, Bluetooth and so on), and `socketpair` UNIX sockets only.
-- `mmap` and `mprotect` do not get memory that is writable and executable
-  at once (W^X), as with systemd's `MemoryDenyWriteExecute`. Executable
-  code is still mapped from files (libraries, CGI programs).
+- `prlimit64` may target only the calling process (`pid == 0`).
+- `prctl` allows only a small safe set of queries/name/pdeathsig operations
+  (never `PR_SET_DUMPABLE`).
+- `mmap` and `mprotect` refuse new `PROT_EXEC` mappings on non-CGI workers;
+  workers that run CGI allow executable file mappings but still refuse
+  writable and executable memory at once (W^X).
 - `kill` and `tgkill` let a worker signal itself only (a worker that
   runs CGI gets the wider rule below).
 
@@ -120,8 +123,10 @@ Naming one of these calls in `sandbox_allow` lifts its argument check:
 |---|---|
 | `socket` | any address family |
 | `socketpair` | any address family |
-| `mmap` or `mprotect` | W+X memory, for example for a JIT |
+| `mmap` or `mprotect` | `PROT_EXEC` / W+X restriction, for example for a JIT |
 | `kill` or `tgkill` | any target |
+| `prlimit64` | target PID restriction |
+| `prctl` | operation allowlist |
 
 Sanitiser builds do not check `kill` and `tgkill`, because LeakSanitizer
 signals its threads.
