@@ -76,6 +76,7 @@ int broker_serve(broker_t *b, http_t *h, request_t *rq, response_t *rs)
                         &handle, &mtime) )
             {
                 sup = b->sup_list[i];
+                request_set_sup_info(rq, sup, handle, mtime);
                 break;
             }
         }

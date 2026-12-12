@@ -8,12 +8,14 @@
  */
 
 #include "klin_conf.h"
+#include <errno.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <klin/supplier.h>
 #include <klin/io.h>
+#include <klin/ioprv.h>
 #include <klin/utils.h>
 #include <klin/http.h>
 #include <klin/vhost.h>
@@ -74,16 +76,33 @@ static int fs_is_valid_uri(http_t *h, request_t *rq, const char *uri,
     return 1;
 }
 
+static int fs_copy(io_t *out, int fd, off_t *left)
+{
+    char buf[32768];
+    ssize_t n;
+
+    while(*left > 0)
+    {
+        n = read(fd, buf, (size_t) U_MIN((off_t) sizeof buf, *left));
+        if(n < 0 && errno == EINTR)
+            continue;
+        if(n == 0)
+            break;
+        if(n < 0 || io_write(out, buf, (size_t) n) != n)
+            return -1;
+        *left -= n;
+    }
+    return 0;
+}
+
 static int fs_serve(request_t *rq, response_t *rs)
 {
-    enum { BUFSZ = 4096 };
-    io_t *io = NULL, *out = NULL;
+    io_t *out;
     const char *mime_type, *fqn;
-    ssize_t c = 0;
-    char buf[BUFSZ];
     struct stat st;
     off_t left;
     int fd = -1;
+    int rc = 1;
 
     dbg_err_if (rq == NULL);
     dbg_err_if (rs == NULL);
@@ -98,8 +117,6 @@ static int fs_serve(request_t *rq, response_t *rs)
        is checked again: it may have changed since fs_is_valid_uri) */
     dbg_err_if(fqn == NULL ||
             (fd = fs_open(request_get_http(rq), rq, fqn, &st)) < 0);
-    dbg_err_if(io_fd_create(fd, IO_FD_CLOSE, &io));
-    fd = -1;    /* io owns it */
     dbg_err_if(response_set_content_length(rs, st.st_size));
 
     /* guess the mime type append a Content-Type field to the response*/
@@ -109,38 +126,26 @@ static int fs_serve(request_t *rq, response_t *rs)
     /* add a Last-Modified field */
     dbg_err_if(response_set_last_modified(rs, st.st_mtime));
 
-    /* print the reponse header */
     dbg_err_if(response_print_header_to_io(rs, out));
 
-    /* if this's a HEAD request don't print the file content */
-    if(response_get_method(rs) == HM_HEAD)
+    /* Never send more than Content-Length, even if the file grows. */
+    left = st.st_size;
+    if(response_get_method(rs) != HM_HEAD && left > 0)
     {
-        io_free(io);
-        return 0;
+#ifdef __linux__
+        rc = io_fd_sendfile(out, fd, &left);
+        dbg_err_if(rc < 0);
+#endif
+        if(rc)
+            dbg_err_if(fs_copy(out, fd, &left));
+        /* On premature EOF the client still expects the missing bytes. */
+        if(left > 0)
+            response_close_connection(rs);
     }
 
-    /* write out the file, exactly Content-Length bytes even if it is
-       changing while being sent */
-    for(left = st.st_size; left > 0; left -= c)
-    {
-        c = io_read(io, buf, (size_t) U_MIN((off_t) BUFSZ, left));
-        if(c <= 0)
-            break;
-        dbg_err_if(io_write(out, buf, c) < 0);
-    }
-
-    dbg_err_if(c < 0);
-
-    /* the file shrank: the client still waits for the missing bytes */
-    if(left > 0)
-        response_close_connection(rs);
-
-    io_free(io);
-
+    close(fd);
     return 0;
 err:
-    if(io)
-        io_free(io);
     if(fd >= 0)
         close(fd);
     return ~0;

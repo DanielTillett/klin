@@ -27,7 +27,7 @@ FUNCTIONS = {
     "src/libpage/request.c": ["request_set_content_length"],
     "src/libpage/header.c": ["header_load_ex"],
     "src/libio/iomem.c": ["io_mem_seek"],
-    "src/libhttp/sup_fs.c": ["fs_serve"],
+    "src/libhttp/sup_fs.c": ["fs_copy", "fs_serve"],
 }
 
 
