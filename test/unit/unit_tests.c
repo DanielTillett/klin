@@ -2663,7 +2663,6 @@ static void test_phase1_serialization(void)
 static void test_phase1_file_sessions(void)
 {
     char root[] = "/tmp/klin-session-test-XXXXXX", path[512], line[128];
-    char *previous = getenv("TMPDIR") ? strdup(getenv("TMPDIR")) : NULL;
     char input[] = "GET / HTTP/1.1\r\nHost: localhost\r\n"
         "Cookie: klone_sid=0123456789abcdef0123456789abcdef\r\n\r\n";
     http_t h = { 0 };
@@ -2676,10 +2675,9 @@ static void test_phase1_file_sessions(void)
     struct timespec future[2] = { { 0, 0 }, { 0, 0 } };
     int i;
 
-    if(!mkdtemp(root) || setenv("TMPDIR", root, 1))
+    if(!mkdtemp(root))
     {
         CHECK(!"temporary session root");
-        free(previous);
         return;
     }
     snprintf(path, sizeof path, "%s/klin-sess-%lu", root, (unsigned long) geteuid());
@@ -2691,18 +2689,19 @@ static void test_phase1_file_sessions(void)
     }
     request_bind(rq, io);
     CHECK(!request_parse_header(rq, NULL, NULL) && !request_parse_data(rq));
+    CHECK(!session_module_init(h.config, &so));
+    if(!so)
+        goto end;
     CHECK(!symlink(root, path));
-    CHECK(session_module_init(h.config, &so) != 0 && !so);
+    CHECK(session_private_dir(so, root) != 0);
     {
         mode_t prev_mask = umask(0);
         CHECK(!unlink(path) && !mkdir(path, 0755));
         umask(prev_mask);
     }
-    CHECK(session_module_init(h.config, &so) != 0 && !so);
+    CHECK(session_private_dir(so, root) != 0);
     CHECK(!rmdir(path));
-    CHECK(!session_module_init(h.config, &so));
-    if(!so)
-        goto end;
+    CHECK(!session_private_dir(so, root));
     CHECK(!strcmp(so->path, path) && !lstat(path, &st) &&
             S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700 && st.st_uid == geteuid());
     CHECK(!session_file_create(so, rq, rs, &ss));
@@ -2758,11 +2757,6 @@ end:
     test_http_term(&h);
     CHECK(!rmdir(path));
     CHECK(!rmdir(root));
-    if(previous)
-        setenv("TMPDIR", previous, 1);
-    else
-        unsetenv("TMPDIR");
-    free(previous);
 }
 
 #ifdef SSL_OPENSSL
@@ -3875,13 +3869,11 @@ static void test_log_files(void)
 static void test_template_directives(void)
 {
     char dir[] = "/tmp/klin-templates-XXXXXX", path[128], buf[8192];
-    char *tmpdir = getenv("TMPDIR") ? strdup(getenv("TMPDIR")) : NULL;
     trans_info_t ti = { 0 };
     FILE *fp;
     int i;
 
     CHECK(mkdtemp(dir) != NULL);
-    CHECK(setenv("TMPDIR", dir, 1) == 0);
     strcpy(ti.uri, "/page.kl1");
     snprintf(ti.file_in, sizeof ti.file_in, "%s/in\"\\\n.kl1", dir);
     snprintf(ti.file_out, sizeof ti.file_out, "%s/out\"\\\n.c", dir);
@@ -3926,13 +3918,7 @@ static void test_template_directives(void)
     }
     unlink(ti.file_in);
     unlink(ti.file_out);
-    CHECK(rmdir(dir) == 0);  /* rejected templates leave no scratch files */
-    if(tmpdir)
-    {
-        setenv("TMPDIR", tmpdir, 1);
-        free(tmpdir);
-    } else
-        unsetenv("TMPDIR");
+    CHECK(rmdir(dir) == 0);
 }
 
 int main(void)

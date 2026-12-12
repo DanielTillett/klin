@@ -136,6 +136,7 @@ int session_prv_commit(session_t *ss);
 /* init/term funcs */
 int session_module_init(u_config_t *config, session_opt_t **pso);
 #ifndef OS_WIN
+int session_private_dir(session_opt_t *so, const char *base);
 int session_private_path(session_opt_t *so);
 #endif
 int session_file_module_init(u_config_t *config, session_opt_t *pso);

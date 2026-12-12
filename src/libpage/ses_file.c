@@ -27,16 +27,14 @@
 #ifndef OS_WIN
 /* Re-evaluate after any startup privilege drop. Never follow a link or
    try to repair permissions on a pre-existing directory. */
-int session_private_path(session_opt_t *so)
+int session_private_dir(session_opt_t *so, const char *base)
 {
-    const char *tmp = getenv("TMPDIR");
     struct stat st;
     uid_t uid = geteuid();
 
-    if(!tmp || *tmp != '/' || strstr(tmp, ".."))
-        tmp = "/tmp";
+    dbg_err_if(!so || !base || *base != '/');
     dbg_err_if(u_snprintf(so->path, sizeof so->path, "%s/klin-sess-%lu",
-                tmp, (unsigned long) uid));
+                base, (unsigned long) uid));
     if(lstat(so->path, &st))
     {
         dbg_err_if(errno != ENOENT);
@@ -48,6 +46,11 @@ int session_private_path(session_opt_t *so)
     return 0;
 err:
     return ~0;
+}
+
+int session_private_path(session_opt_t *so)
+{
+    return session_private_dir(so, "/tmp");
 }
 #endif
 

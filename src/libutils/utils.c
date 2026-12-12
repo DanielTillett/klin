@@ -951,17 +951,21 @@ int u_tmpfile_open (const char *tmpdir, io_t **pio)
     io_t *io = NULL;
     unsigned char random[16];
     char tmpf[U_FILENAME_MAX], suffix[2 * sizeof random + 1];
-    /* Mimic tempnam(3) directory search for backwards compatibility. */
+#ifdef OS_WIN
+    char win_tmp[U_FILENAME_MAX];
     const char *dirs[] = {
         tmpdir,
-        getenv("TMPDIR"),
-#ifdef OS_WIN
-        getenv("TEMP"),
-        getenv("TMP"),
-#endif
+        (GetTempPathA(sizeof win_tmp, win_tmp) > 0 &&
+         strlen(win_tmp) < sizeof win_tmp) ? win_tmp : NULL,
+        P_tmpdir
+    };
+#else
+    const char *dirs[] = {
+        tmpdir,
         P_tmpdir,
         "/tmp"
     };
+#endif
 
     dbg_return_if (pio == NULL, ~0);
 
