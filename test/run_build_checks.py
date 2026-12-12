@@ -108,8 +108,13 @@ def check_openssl_confined():
 
 
 def check_hardening(daemon):
-    """The protections of KLIN_HARDENING are really in the program
-    (doc/HARDENING.md): read the ELF headers of klind (Linux, readelf)."""
+    """Verify KLIN_HARDENING in the PE or ELF headers (doc/HARDENING.md)."""
+    with daemon.open("rb") as binary:
+        is_pe = binary.read(2) == b"MZ"
+    if os.name == "nt" or daemon.suffix.lower() == ".exe" or is_pe:
+        from run_windows_smoke import check_windows_binaries
+        check_windows_binaries(daemon)
+        return
     if not sys.platform.startswith("linux") or shutil.which("readelf") is None:
         return
     rc, out = run(["readelf", "-W", "-h", "-l", "-d", "-n", "--dyn-syms", str(daemon)])
@@ -215,14 +220,18 @@ def main():
         b = temp / "build"
         rc, out = build(b, args, f"-DKLONE_SITE_DIR={site}",
                         f"-DKLIN_IMPORT_ARGS=-x;*.bak;-e;*secret*;-k;{key}",
-                        "-DKLIN_ENABLE_SUP_CGI=ON", "-DKLIN_ENABLE_SUP_FS=ON",
+                        "-DKLIN_ENABLE_SUP_CGI=" + ("OFF" if os.name == "nt" else "ON"),
+                        "-DKLIN_ENABLE_SUP_FS=ON",
                         '-DCMAKE_C_FLAGS_RELEASE=-O2 -DKLIN_CHECK_STR=\\"escaped\\"')
         check(rc == 0, f"site build failed:\n{out[-4000:]}")
         check("KLONE_SITE_DIR is now KLIN_SITE_DIR" in " ".join(out.split()),
               "no deprecation warning for KLONE_SITE_DIR")
         version = (ROOT / "VERSION").read_text().strip()
-        check_hardening(b / "bin/klind")
-        served = fetch_all(b / "bin/klind", temp, ["index.kl1", "old.kl1", "legacy.klone", *names])
+        daemon = b / "bin/klind"
+        if os.name == "nt" or daemon.with_suffix(".exe").is_file():
+            daemon = daemon.with_suffix(".exe")
+        check_hardening(daemon)
+        served = fetch_all(daemon, temp, ["index.kl1", "old.kl1", "legacy.klone", *names])
         check("part-one" in str(served["index.kl1"]), f"page include not served: {served['index.kl1']!r}")
         check("flag=escaped" in str(served["index.kl1"]), f"escaped flag lost: {served['index.kl1']!r}")
         check(f"old={version}" in str(served["old.kl1"]), f"KLone-era page failed: {served['old.kl1']!r}")
@@ -230,14 +239,14 @@ def main():
         # newline is HTML and is sent too)
         check(str(served["legacy.klone"]).strip() == "legacy-page",
               f".klone page not run as a page: {served['legacy.klone']!r}")
-        embedded = fetch_all(b / "bin/klind", temp, ["old.kl1"], embedded_port)
+        embedded = fetch_all(daemon, temp, ["old.kl1"], embedded_port)
         check(f"old={version}" in str(embedded["old.kl1"]),
               f"embedded /etc/kloned.conf not used: {embedded['old.kl1']!r}")
 
         # CGI scripts (the build has the CGI supplier): GET, a POST body on
         # the script's stdin, and a Status line setting the response code
         if os.name != "nt":
-            check_cgi(b / "bin/klind", temp)
+            check_cgi(daemon, temp)
 
         # a second configure keeps the site given as KLONE_SITE_DIR (moved
         # to KLIN_SITE_DIR in the cache, the old entry removed)
@@ -281,7 +290,7 @@ def main():
         (www / "part#1.inc").write_text("<% io_printf(out, \"part-two\\n\"); %>\n")
         rc, out = run(["cmake", "--build", str(b)])
         check(rc == 0, f"incremental build failed:\n{out[-4000:]}")
-        served = fetch_all(b / "bin/klind", temp, ["index.kl1"])
+        served = fetch_all(daemon, temp, ["index.kl1"])
         check("part-two" in str(served["index.kl1"]), "include change did not rebuild the page")
 
         # 3. spaces with a make that cannot handle them fail clearly

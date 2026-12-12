@@ -36,24 +36,59 @@ def dependencies(offline):
             subprocess.run(["git", "checkout", "--detach", spec["commit"]], cwd=directory, check=True)
         if git("rev-parse", "HEAD", cwd=directory) != spec["commit"]:
             raise RuntimeError(f"{name} does not match build/dependencies.json; refusing to overwrite it")
-        if git("diff", "--ignore-cr-at-eol", "HEAD", "--", cwd=directory):
+        if (git("diff", "--ignore-cr-at-eol", "HEAD", "--", cwd=directory)
+                or git("ls-files", "--others", "--exclude-standard", cwd=directory)):
             raise RuntimeError(f"{name} has local changes; refusing to use an unpinned dependency")
     return lock
 
 
-def copy_sources(source, destination, tracked_only=False):
+def source_paths(source, tracked_only=False):
     options = ["--cached"] if tracked_only else ["--cached", "--others", "--exclude-standard"]
     paths = subprocess.check_output(
         ["git", "ls-files", "-z", *options], cwd=source
     ).decode().split("\0")
-    manifest = []
     for relative in paths:
         if not relative or relative.split("/")[0] in {"libu", ".build", ".vera"}:
             continue
-        src = source / relative
-        if not src.is_file():
-            continue
-        dst = destination / relative
+        if (source / relative).is_file():
+            yield relative
+
+
+def staged_path(source, relative):
+    relative = Path(relative)
+    path = source / relative
+    if not relative.parts or relative.is_absolute() or ".." in relative.parts or path.resolve() != path:
+        raise RuntimeError(f"Unsafe staged path: {relative!r}")
+    return path
+
+
+def copy_sources(source, lock, incremental):
+    """Reconcile the staged tree before copying, including file/directory renames."""
+    stamp = source.parent / ".staged-manifest.json"
+    paths = set(source_paths(ROOT))
+    for name in lock:
+        paths.update(name + "/" + path for path in source_paths(ROOT / name, tracked_only=True))
+
+    if source.exists() and (not incremental or not stamp.is_file()):
+        shutil.rmtree(source)
+    source.mkdir(parents=True, exist_ok=True)
+    source = source.resolve()
+    if incremental and stamp.is_file():
+        for relative in set(json.loads(stamp.read_text())) - paths:
+            stale = staged_path(source, relative)
+            stale.unlink(missing_ok=True)
+            parent = stale.parent
+            while parent != source and parent.is_dir() and not any(parent.iterdir()):
+                parent.rmdir()
+                parent = parent.parent
+
+    # An interrupted copy must force a fresh stage on the next run.
+    stamp.unlink(missing_ok=True)
+    paths = sorted(paths)
+    manifest = []
+    for relative in paths:
+        src = ROOT / relative
+        dst = staged_path(source, relative)
         dst.parent.mkdir(parents=True, exist_ok=True)
         # copied as they are: .gitattributes checks text out with LF on
         # every platform, and the fuzz seeds keep their CRLF
@@ -63,6 +98,11 @@ def copy_sources(source, destination, tracked_only=False):
             dst.write_bytes(data)
         # Windows checkouts lose executable bits; source utilities use shebangs.
         dst.chmod(0o755 if data.startswith(b"#!") else 0o644)
+    pending = stamp.with_suffix(".tmp")
+    pending.unlink(missing_ok=True)
+    with pending.open("x") as stream:
+        json.dump(paths, stream)
+    pending.replace(stamp)
     return manifest
 
 
@@ -132,20 +172,15 @@ def main():
         parser.error(f"Another build is using {output}; wait for it to finish")
     source = output / "source"
     # Only the generated source tree inside this repository's .build is replaced.
-    if source.resolve().parent.parent != (ROOT / ".build").resolve():
+    if source.resolve() != (ROOT / ".build").resolve() / mode / "source":
         raise RuntimeError("Unsafe build output directory")
-    if source.exists() and not args.incremental:
-        shutil.rmtree(source)
-    source.mkdir(parents=True, exist_ok=True)
-    manifest = copy_sources(ROOT, source)
-    for name in lock:
-        entries = copy_sources(ROOT / name, source / name, tracked_only=True)
-        manifest.extend((name + "/" + path, digest) for path, digest in entries)
-    fingerprint = hashlib.sha256(json.dumps(sorted(manifest)).encode()).hexdigest()
+    manifest = copy_sources(source, lock, args.incremental)
+    fingerprint = hashlib.sha256(json.dumps(manifest).encode()).hexdigest()
     env = os.environ.copy()
     flags = "-g"
     if args.sanitize:
-        flags += " -O1 -fno-omit-frame-pointer -fsanitize=address,undefined"
+        flags += " -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+        env["UBSAN_OPTIONS"] = "halt_on_error=1:print_stacktrace=1"
     env["LC_ALL"] = "C"
     env["TZ"] = "UTC"
     env["SOURCE_DATE_EPOCH"] = git("show", "-s", "--format=%ct", "HEAD")

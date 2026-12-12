@@ -22,36 +22,54 @@ jobs:
     permissions:
       contents: read
     env:
-      COVERITY_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
-      COVERITY_EMAIL: ${{ vars.COVERITY_EMAIL }}
+      COVERITY_ENABLED: ${{ secrets.COVERITY_SCAN_TOKEN != '' && vars.COVERITY_EMAIL != '' }}
       COVERITY_PROJECT: ${{ vars.COVERITY_PROJECT || github.repository }}
     steps:
       - name: Skipped until COVERITY_SCAN_TOKEN and COVERITY_EMAIL are set
-        if: env.COVERITY_TOKEN == '' || env.COVERITY_EMAIL == ''
+        if: env.COVERITY_ENABLED != 'true'
         run: echo "::notice::Coverity Scan skipped (no COVERITY_SCAN_TOKEN secret or COVERITY_EMAIL variable)"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: env.COVERITY_TOKEN != '' && env.COVERITY_EMAIL != ''
+        if: env.COVERITY_ENABLED == 'true'
         with:
           persist-credentials: false
       - name: Install build tools
-        if: env.COVERITY_TOKEN != '' && env.COVERITY_EMAIL != ''
+        if: env.COVERITY_ENABLED == 'true'
         run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev zlib1g-dev cmake ninja-build pkg-config
       - name: Download the Coverity build tool
-        if: env.COVERITY_TOKEN != '' && env.COVERITY_EMAIL != ''
+        if: env.COVERITY_ENABLED == 'true'
+        env:
+          COVERITY_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
         run: |
           curl -fsS --form token="$COVERITY_TOKEN" --form project="$COVERITY_PROJECT" \
             -o cov-tool.tgz https://scan.coverity.com/download/linux64
+      - name: Verify and extract the Coverity build tool
+        if: env.COVERITY_ENABLED == 'true'
+        env:
+          COVERITY_TOOL_SHA256: ${{ vars.COVERITY_TOOL_SHA256 }}
+        run: |
+          if [ -n "$COVERITY_TOOL_SHA256" ]; then
+            [[ "$COVERITY_TOOL_SHA256" =~ ^[[:xdigit:]]{64}$ ]]
+            printf '%s  cov-tool.tgz\n' "$COVERITY_TOOL_SHA256" | sha256sum --check -
+          fi
+          tar -tzf cov-tool.tgz > cov-tool.list
+          if grep -E '^/|(^|/)\.\.(/|$)' cov-tool.list; then
+            echo "::error::Unsafe path in Coverity archive"
+            exit 1
+          fi
           mkdir cov-tool
           tar xzf cov-tool.tgz -C cov-tool --strip-components=1
       - name: Build under cov-build
-        if: env.COVERITY_TOKEN != '' && env.COVERITY_EMAIL != ''
+        if: env.COVERITY_ENABLED == 'true'
         run: |
           python3 -c "import sys; sys.path.insert(0, 'build'); import build; build.dependencies(False)"
           cmake -S . -B out -G Ninja
           cov-tool/bin/cov-build --dir cov-int cmake --build out
           tar czf klin-cov.tgz cov-int
       - name: Upload to Coverity Scan
-        if: env.COVERITY_TOKEN != '' && env.COVERITY_EMAIL != ''
+        if: env.COVERITY_ENABLED == 'true'
+        env:
+          COVERITY_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
+          COVERITY_EMAIL: ${{ vars.COVERITY_EMAIL }}
         run: |
           curl -fsS --form token="$COVERITY_TOKEN" --form email="$COVERITY_EMAIL" \
             --form file=@klin-cov.tgz --form version="$(cat VERSION)" \

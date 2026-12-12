@@ -6,11 +6,43 @@ missing one over each. The full server tests need fork(2) and /proc."""
 import argparse
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+
+def check_pe_hardening(executable):
+    """Read DllCharacteristics from the PE32 or PE32+ optional header."""
+    data = executable.read_bytes()
+    if len(data) < 64 or data[:2] != b"MZ":
+        raise AssertionError(f"{executable}: invalid DOS header")
+    pe, = struct.unpack_from("<I", data, 0x3c)  # e_lfanew
+    optional = pe + 4 + 20  # signature and COFF header
+    if pe < 64 or optional > len(data) or data[pe:pe + 4] != b"PE\0\0":
+        raise AssertionError(f"{executable}: invalid PE header")
+    size, = struct.unpack_from("<H", data, pe + 4 + 16)
+    if size < 72 or optional + size > len(data):
+        raise AssertionError(f"{executable}: truncated optional header")
+    magic, = struct.unpack_from("<H", data, optional)
+    if magic not in (0x10b, 0x20b):
+        raise AssertionError(f"{executable}: unknown PE format {magic:#x}")
+    flags, = struct.unpack_from("<H", data, optional + 70)
+    required = {"DYNAMIC_BASE": 0x0040, "NX_COMPAT": 0x0100}
+    if magic == 0x20b:
+        required["HIGH_ENTROPY_VA"] = 0x0020
+    missing = [name for name, bit in required.items() if not flags & bit]
+    if missing:
+        raise AssertionError(f"{executable}: missing {', '.join(missing)}")
+
+
+def check_windows_binaries(daemon):
+    check_pe_hardening(daemon)
+    tool = daemon.with_name("klin.exe")
+    if tool.is_file():
+        check_pe_hardening(tool)
 
 
 def free_port():
@@ -39,6 +71,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--daemon", type=Path, required=True)
     args = parser.parse_args()
+    check_windows_binaries(args.daemon)
     failures = 0
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
