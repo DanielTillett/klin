@@ -2190,12 +2190,286 @@ static void test_atoi_zero(void)
     CHECK(u_atoi("x", &v) != 0);
 }
 
+/* Phase 4: exercise the LibU sources selected and patched by cmake/LibU.cmake. */
+
+#include <wchar.h>
+
+static void test_libu_base64(void)
+{
+    uint8_t one[1], two[2], out[4];
+    char encoded[5];
+    size_t n = sizeof one;
+
+    CHECK(u_b64_decode("Zg==", 4, one, &n) == 0 && n == 1 && one[0] == 'f');
+    n = sizeof two;
+    CHECK(u_b64_decode("Zm8=", 4, two, &n) == 0 && n == 2 && !memcmp(two, "fo", 2));
+    n = sizeof out;
+    CHECK(u_b64_decode("Zm9vYg==", 8, out, &n) == 0 && n == 4 && !memcmp(out, "foob", 4));
+    CHECK(u_b64_decode("AAAA", 4, out, NULL) != 0);
+    CHECK(u_b64_decode("\x80" "AAA", 4, out, &n) != 0);
+    CHECK(u_b64_decode("AAA\xff", 4, out, &n) != 0);
+    CHECK(u_b64_decode("A===", 4, out, &n) != 0);
+    CHECK(u_b64_decode("A=AA", 4, out, &n) != 0);
+    CHECK(u_b64_decode("Zg==Zg==", 8, out, &n) != 0);
+    CHECK(u_b64_decode("Zg=", 3, out, &n) != 0);
+    n = 1;
+    CHECK(u_b64_decode("Zm8=", 4, one, &n) != 0);
+    CHECK(u_b64_encode((const uint8_t *) "f", 1, encoded, 4) != 0);
+    CHECK(u_b64_encode((const uint8_t *) "f", 1, encoded, sizeof encoded) == 0 &&
+            !memcmp(encoded, "Zg==", sizeof encoded));
+}
+
+static void test_libu_buffers(void)
+{
+    char text[514];
+    const ssize_t length = 2 + sizeof text - 1;
+    u_buf_t *buf = NULL;
+    u_string_t *s = NULL;
+
+    memset(text, 'x', sizeof text - 1);
+    text[sizeof text - 1] = '\0';
+    CHECK(u_buf_create(&buf) == 0);
+    if(buf)
+    {
+        CHECK(u_buf_printf(buf, "%s", "") == 0 && u_buf_len(buf) == 0);
+        CHECK(u_buf_printf(buf, "%s", "ab") == 0);
+        CHECK(u_buf_printf(buf, "%s", text) == 0);
+        CHECK(u_buf_len(buf) == length && !memcmp(u_buf_ptr(buf), "ab", 2) &&
+                !memcmp((char *) u_buf_ptr(buf) + 2, text, sizeof text));
+        CHECK(u_buf_reserve(buf, SIZE_MAX) != 0);
+        CHECK(u_buf_append(buf, text, SIZE_MAX / 2 + 1) != 0);
+        CHECK(u_buf_len(buf) == length && u_buf_printf(buf, "%d", 7) == 0);
+    }
+    CHECK(u_string_create(NULL, 0, &s) == 0);
+    if(s)
+    {
+        CHECK(u_string_append(s, text, strlen(text)) == 0);
+        CHECK(u_string_reserve(s, SIZE_MAX) != 0);
+        CHECK(u_string_append(s, text, SIZE_MAX) != 0);
+        CHECK(u_string_len(s) == strlen(text) && !strcmp(u_string_c(s), text));
+        CHECK(u_string_aprintf(s, "%s", text) == 0 &&
+                u_string_len(s) == 2 * strlen(text) &&
+                !strcmp(u_string_c(s) + strlen(text), text));
+    }
+    /* Exercise negative vsnprintf results where the C library rejects
+     * an unrepresentable wide character in the current locale. */
+    if(buf && s && snprintf(NULL, 0, "%lc", (wint_t) 0xd800) < 0)
+    {
+        CHECK(u_buf_printf(buf, "%lc", (wint_t) 0xd800) != 0 &&
+                u_buf_len(buf) == length + 1);
+        CHECK(u_string_aprintf(s, "%lc", (wint_t) 0xd800) != 0 &&
+                u_string_len(s) == 2 * strlen(text));
+        CHECK(u_log_write(facility, LOG_INFO, 0, 0, "%lc", (wint_t) 0xd800) != 0);
+    }
+    if(buf)
+        u_buf_free(buf);
+    u_string_free(s);
+}
+
+static int libu_log_length(void *arg, int level, const char *msg)
+{
+    (void) level;
+    *(size_t *) arg = strlen(msg);
+    return 0;
+}
+
+static void test_libu_logging(void)
+{
+    u_log_hook_t previous;
+    void *arg;
+    size_t length = 0;
+    int room;
+
+    CHECK(u_log_set_hook(libu_log_length, &length, &previous, &arg) == 0);
+    CHECK(u_log_write(facility, LOG_INFO, 0, 0, "%s", "") == 0 && length > 0);
+    /* Include the process-dependent log prefix in the hook's boundary. */
+    room = U_MAX_LOG_LENGTH - (int) length;
+    CHECK(u_log_write(facility, LOG_INFO, 0, 0, "%*s", room - 1, "") == 0 &&
+            length == U_MAX_LOG_LENGTH - 1);
+    length = 0;
+    (void) u_log_write(facility, LOG_INFO, 0, 0, "%*s", room, "");
+    CHECK(length == 0);
+    CHECK(u_log_write(facility, LOG_INFO, 0, 0, "%*s", U_MAX_LOG_LENGTH, "") != 0);
+    CHECK(u_log_set_hook(previous, arg, NULL, NULL) == 0);
+}
+
+static void test_libu_uri(void)
+{
+    char token[U_TOKEN_SZ + 1], input[sizeof token + 32];
+    const char *formats[] = { "%s://host", "http://%s/", "http://host/?%s",
+        "http://host/#%s" };
+    u_uri_t *uri = NULL;
+    u_lexer_t *lexer = NULL;
+    size_t i;
+
+    memset(token, 'a', sizeof token - 1);
+    token[sizeof token - 1] = '\0';
+    for(i = 0; i < sizeof formats / sizeof formats[0]; ++i)
+    {
+        snprintf(input, sizeof input, formats[i], token);
+        CHECK(u_uri_crumble(input, U_URI_OPT_NONE, &uri) != 0 && uri == NULL);
+        u_uri_free(uri);
+        uri = NULL;
+    }
+    CHECK(u_uri_crumble("\x80://host", U_URI_OPT_NONE, &uri) != 0 && uri == NULL);
+    CHECK(u_uri_crumble("h\xfe://host", U_URI_OPT_NONE, &uri) != 0 && uri == NULL);
+    CHECK(u_uri_crumble("http://[::1]/?", U_URI_OPT_NONE, &uri) == 0);
+    if(uri)
+    {
+        CHECK(!strcmp(u_uri_get_host(uri), "::1") && !strcmp(u_uri_get_query(uri), ""));
+        u_uri_free(uri);
+    }
+    CHECK(u_lexer_new(" \x80", &lexer) == 0);
+    if(lexer)
+    {
+        CHECK(u_lexer_eat_ws(lexer) == 0 && (unsigned char) u_lexer_peek(lexer) == 0x80);
+        u_lexer_free(lexer);
+    }
+}
+
+static void test_libu_policy(u_hmap_pcy_type_t policy)
+{
+    u_hmap_opts_t *opts = NULL;
+    u_hmap_t *map = NULL;
+
+    CHECK(u_hmap_opts_new(&opts) == 0);
+    if(!opts)
+        return;
+    CHECK(u_hmap_opts_set_policy(opts, policy) == 0);
+    CHECK(u_hmap_opts_set_max(opts, 2) == 0);
+    CHECK(u_hmap_opts_set_val_type(opts, U_HMAP_OPTS_DATATYPE_STRING) == 0);
+    CHECK(u_hmap_easy_new(opts, &map) == 0);
+    u_hmap_opts_free(opts);
+    if(!map)
+        return;
+
+    CHECK(u_hmap_easy_put(map, "a", "one") == 0);
+    CHECK(u_hmap_easy_put(map, "b", "two") == 0);
+    CHECK(u_hmap_del(map, "a", NULL) == 0 && u_hmap_count(map) == 1);
+    CHECK(u_hmap_easy_put(map, "c", "three") == 0);
+    CHECK(u_hmap_easy_get(map, "b") != NULL);
+    /* Eviction calls u_hmap_del() too. Only FIFO ignores the read of b. */
+    CHECK(u_hmap_easy_put(map, "d", "four") == 0 && u_hmap_count(map) == 2);
+    CHECK(u_hmap_easy_get(map, policy == U_HMAP_PCY_FIFO ? "b" : "c") == NULL);
+    CHECK(u_hmap_easy_get(map, policy == U_HMAP_PCY_FIFO ? "c" : "b") != NULL);
+    u_hmap_clear(map);
+    CHECK(u_hmap_count(map) == 0);
+    CHECK(u_hmap_easy_put(map, "e", "five") == 0 && u_hmap_count(map) == 1);
+    u_hmap_easy_free(map);
+}
+
+static void test_libu_containers(void)
+{
+    u_hmap_opts_t *opts = NULL;
+    u_hmap_t *map = NULL;
+    char key[16];
+    u_list_t *list = NULL;
+    int i, value = 1;
+    void *item = NULL;
+
+    CHECK(u_hmap_opts_new(NULL) != 0);
+    test_libu_policy(U_HMAP_PCY_FIFO);
+    test_libu_policy(U_HMAP_PCY_LRU);
+    test_libu_policy(U_HMAP_PCY_LFU);
+
+    /* Only maps without a discard policy resize. Start with 13 buckets. */
+    CHECK(u_hmap_opts_new(&opts) == 0);
+    if(opts)
+    {
+        CHECK(u_hmap_opts_set_size(opts, 13) == 0);
+        CHECK(u_hmap_opts_set_val_type(opts, U_HMAP_OPTS_DATATYPE_STRING) == 0);
+        CHECK(u_hmap_easy_new(opts, &map) == 0);
+        u_hmap_opts_free(opts);
+    }
+    if(map)
+    {
+        for(i = 0; i < 16; ++i)
+        {
+            snprintf(key, sizeof key, "key%d", i);
+            CHECK(u_hmap_easy_put(map, key, key) == 0);
+        }
+        CHECK(u_hmap_count(map) == 16 && u_hmap_easy_get(map, "key0") != NULL);
+        u_hmap_clear(map);
+        CHECK(u_hmap_count(map) == 0);
+        u_hmap_easy_free(map);
+    }
+
+    CHECK(u_list_create(&list) == 0);
+    if(list)
+    {
+        CHECK(u_list_add(list, &value) == 0);
+        CHECK(u_list_clear(list) == 0 && u_list_count(list) == 0);
+        CHECK(u_list_del_n(list, 0, &item) != 0 && item == NULL);
+        CHECK(u_list_insert(list, &value, 1) != 0);
+        CHECK(u_list_insert(list, &value, 0) == 0 && u_list_count(list) == 1);
+        CHECK(u_list_del_n(list, 0, &item) == 0 && item == &value);
+        u_list_free(list);
+    }
+}
+
+/* Exercise the fallback even where LibU selects the system fnmatch.
+ * Supply LibU's extension bits if the system header hides them. */
+#ifndef FNM_CASEFOLD
+#define FNM_CASEFOLD 0x08
+#endif
+#ifndef FNM_LEADING_DIR
+#define FNM_LEADING_DIR 0x10
+#endif
+#define fnmatch libu_test_fnmatch
+#include "../../cmake/libu_fnmatch.c"
+#undef fnmatch
+
+static void test_libu_fnmatch(void)
+{
+    char text[201];
+    clock_t start, elapsed;
+    int rc;
+
+    memset(text, 'a', sizeof text - 1);
+    text[sizeof text - 1] = '\0';
+    start = clock();
+    rc = libu_test_fnmatch("*a*a*a*a*a*b", text, 0);
+    elapsed = clock() - start;
+    CHECK(rc == FNM_NOMATCH);
+    CHECK(elapsed >= 0 && elapsed < CLOCKS_PER_SEC / 1000);
+    CHECK(libu_test_fnmatch("*a*b?c", "aabbaac", 0) == FNM_NOMATCH);
+    CHECK(libu_test_fnmatch("*a*b?c", "aabbac", 0) == 0);
+    CHECK(libu_test_fnmatch("**", "", 0) == 0);
+    CHECK(libu_test_fnmatch("[a-z][!0-9][^A-Z]", "xA1", 0) == 0);
+    CHECK(libu_test_fnmatch("[!0-9]", "1", 0) == FNM_NOMATCH);
+    CHECK(libu_test_fnmatch("[[:digit:]][]-]", "3]", 0) == 0);
+    CHECK(libu_test_fnmatch("[\x7f-\xff]", "\x80", 0) == 0);
+    CHECK(libu_test_fnmatch("[a-z]BC", "Abc", FNM_CASEFOLD) == 0);
+    CHECK(libu_test_fnmatch("\\*", "*", 0) == 0);
+    CHECK(libu_test_fnmatch("a\\", "a\\", 0) == FNM_NOMATCH);
+    CHECK(libu_test_fnmatch("\\*", "*", FNM_NOESCAPE) == FNM_NOMATCH);
+    CHECK(libu_test_fnmatch("\\*", "\\name", FNM_NOESCAPE) == 0);
+    CHECK(libu_test_fnmatch("a[b", "a[b", 0) == 0);
+    CHECK(libu_test_fnmatch("*", "a/b", FNM_PATHNAME) == FNM_NOMATCH);
+    CHECK(libu_test_fnmatch("a?b", "a/b", FNM_PATHNAME) == FNM_NOMATCH);
+    CHECK(libu_test_fnmatch("a[/]b", "a/b", FNM_PATHNAME) == FNM_NOMATCH);
+    CHECK(libu_test_fnmatch("*/?", "a/b", FNM_PATHNAME) == 0);
+    CHECK(libu_test_fnmatch("*", ".name", FNM_PERIOD) == FNM_NOMATCH);
+    CHECK(libu_test_fnmatch("[.]name", ".name", FNM_PERIOD) == FNM_NOMATCH);
+    /* Without FNM_PATHNAME, only a dot at the start of the string is special. */
+    CHECK(libu_test_fnmatch("*?[!x]", "/.", FNM_PERIOD) == 0);
+    CHECK(libu_test_fnmatch("*/?", "a/.", FNM_PATHNAME | FNM_PERIOD) == FNM_NOMATCH);
+    CHECK(libu_test_fnmatch("*/.*", "a/.x", FNM_PATHNAME | FNM_PERIOD) == 0);
+    CHECK(libu_test_fnmatch("dir", "dir/file", FNM_LEADING_DIR) == 0);
+}
+
 int main(void)
 {
     test_io_read_codecs();
     test_mime_map();
     test_conntab_fork();
     test_atoi_zero();
+    test_libu_base64();
+    test_libu_buffers();
+    test_libu_logging();
+    test_libu_uri();
+    test_libu_containers();
+    test_libu_fnmatch();
     test_config_parser();
 #ifdef HAVE_LIBZ
     test_deflate_windows();
