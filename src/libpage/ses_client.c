@@ -27,110 +27,9 @@
 
 #define KL1_CLISES_DATA     "KL1_CLISES_DATA"
 #define KL1_CLISES_MTIME    "KL1_CLISES_MTIME"
-#define KL1_CLISES_HMAC     "KL1_CLISES_HMAC"
-#define KL1_CLISES_IV       "KL1_CLISES_IV"
-
-enum { HMAC_HEX_SIZE = 2*KC_MD_MAX + 1 };
-
-/* calc the hmac of data+sid+mtime */
-static int session_client_hmac(session_opt_t *so, char *hmac, size_t hmac_sz,
-    const char *data, const char *sid, const char *mtime, const char *hex_iv)
-{
-    unsigned char mac[KC_MD_MAX];
-    size_t mac_len;
-
-    dbg_err_if (so == NULL);
-    dbg_err_if (hmac == NULL);
-    dbg_err_if (data == NULL);
-    dbg_err_if (sid == NULL);
-    dbg_err_if (mtime == NULL);
-    /* hex_iv may be NULL */
-    
-    /* hmac must be at least 'KC_MD_MAX*2 + 1' (it will be hex encoded) */
-    dbg_err_if(hmac_sz < KC_MD_MAX*2 + 1);
-
-    /* calc HMAC hash of the data buf + mtime (reuse stored key and md) */
-    dbg_err_if(kc_hmac_init(so->hmac));
-    dbg_err_if(kc_hmac_update(so->hmac, data, strlen(data)));
-    dbg_err_if(kc_hmac_update(so->hmac, sid, strlen(sid)));
-    dbg_err_if(kc_hmac_update(so->hmac, mtime, strlen(mtime)));
-    if(hex_iv)
-        dbg_err_if(kc_hmac_update(so->hmac, hex_iv, strlen(hex_iv)));
-    dbg_err_if(kc_hmac_final(so->hmac, mac, &mac_len));
-
-
-    /* encode the hash */
-    dbg_err_if(u_hexncpy_s(hmac, hmac_sz, (const char *)mac, mac_len, HEXCPY_ENCODE) <= 0);
-
-    return 0;
-err:
-    return -1;
-}
-
-/* the format before 4.0: AES-256-CBC (the cipher codec), then an HMAC of
-   the hex data, session id, mtime and IV, concatenated */
-static int session_client_load_hmac(session_t *ss)
-{
-    session_opt_t *so = ss->so;
-    char hmac[HMAC_HEX_SIZE], buf[COOKIE_MAX_SIZE];
-    const char *cli_ebuf, *cli_hmac, *cli_mtime, *cli_iv;
-    ssize_t c;
-
-    dbg_err_if (ss == NULL);
-
-    /* extract session data, mtime and hmac from cookies */
-    cli_ebuf = request_get_cookie(ss->rq, KL1_CLISES_DATA);
-    cli_mtime = request_get_cookie(ss->rq, KL1_CLISES_MTIME);
-    cli_hmac = request_get_cookie(ss->rq, KL1_CLISES_HMAC);
-    cli_iv = request_get_cookie(ss->rq, KL1_CLISES_IV);
-
-    //nop_err_if(cli_ebuf == NULL || cli_mtime == NULL || cli_hmac == NULL);
-    dbg_err_if(cli_ebuf == NULL || cli_mtime == NULL || cli_hmac == NULL);
-    /* cli_iv may be NULL */
-
-    /* calc the HMAC */
-    dbg_err_if(session_client_hmac(so, hmac, HMAC_HEX_SIZE,
-        cli_ebuf, ss->id, cli_mtime, ss->so->encrypt ? cli_iv : NULL));
-
-    /* compare HMACs */
-    if(strlen(hmac) != strlen(cli_hmac) ||
-        !kc_memeq(hmac, cli_hmac, strlen(hmac)))
-        warn_err("HMAC don't match, rejecting session data");
-
-    /* hash ckeched. decode/uncompress/decrypt session data */
-
-    /* hex decode and save current cipher IV */
-    if (ss->so->encrypt)
-    {
-        dbg_err_if(cli_iv == NULL || strlen(cli_iv) != 2 * CIPHER_IV_LEN);
-        dbg_err_if((c = u_hexncpy_s((char *)ss->so->cipher_iv, sizeof(ss->so->cipher_iv), cli_iv,
-            strlen(cli_iv), HEXCPY_DECODE)) != CIPHER_IV_LEN);
-    }
-
-    /* set client provided mtime */
-    ss->mtime = strtoul(cli_mtime, NULL, 0);
-
-    dbg_err_if(strlen(cli_ebuf) > COOKIE_MAX_SIZE);
-
-    /* hex decode session data */
-    dbg_err_if((c = u_hexncpy_s(buf, sizeof(buf), cli_ebuf, strlen(cli_ebuf),
-        HEXCPY_DECODE)) <= 0);
-
-    /* load session data from the buffer (the cipher codec decrypts) */
-    ss->raw = 0;
-    dbg_err_if(session_prv_load_from_buf(ss, buf, c));
-
-    return 0;
-err:
-    return ~0;
-}
-
-/* Client-side sessions are kept in cookies (doc/SESSIONS.md). The current
- * format is AES-256-GCM: KL1_CLISES_DATA is the hex of nonce, ciphertext
- * and tag, with the session id and KL1_CLISES_MTIME authenticated with it.
- * The format before 4.0 (AES-256-CBC, then an HMAC in KL1_CLISES_HMAC, the
- * IV in KL1_CLISES_IV) is still read, for this release only; saving always
- * writes the current one. */
+/* Only AES-256-GCM is accepted. The nonce, ciphertext and tag are
+   hex encoded together, with the session id and mtime as AAD. */
+static const char *const old_cookies[] = { "KL1_CLISES_HMAC", "KL1_CLISES_IV" };
 
 enum { AEAD_EXTRA = KC_AEAD_NONCE + KC_AEAD_TAG, MTIME_SIZE = 32 };
 
@@ -140,16 +39,16 @@ static int session_client_cookies(session_t *ss, const char *data,
 {
     header_t staged = { 0 }, *out = response_get_header(ss->rs);
     field_t *f;
+    size_t i;
 
     TAILQ_INIT(&staged.fields);
     dbg_err_if(session_prv_add_cookie(ss, &staged, KL1_CLISES_DATA, data));
     dbg_err_if(session_prv_add_cookie(ss, &staged, KL1_CLISES_MTIME, mtime));
 
     /* the old format's cookies go */
-    if(!data || request_get_cookie(ss->rq, KL1_CLISES_HMAC))
-        dbg_err_if(session_prv_add_cookie(ss, &staged, KL1_CLISES_HMAC, NULL));
-    if(!data || request_get_cookie(ss->rq, KL1_CLISES_IV))
-        dbg_err_if(session_prv_add_cookie(ss, &staged, KL1_CLISES_IV, NULL));
+    for(i = 0; i < sizeof old_cookies / sizeof *old_cookies; ++i)
+        if(request_get_cookie(ss->rq, old_cookies[i]))
+            dbg_err_if(session_prv_add_cookie(ss, &staged, old_cookies[i], NULL));
     if(!data || ss->id_pending)
         dbg_err_if(session_prv_add_cookie(ss, &staged, ss->so->name,
                     data ? ss->id : NULL));
@@ -176,11 +75,11 @@ static int session_client_aad(session_t *ss, const char *mtime, char *aad,
 
 static int session_client_save(session_t *ss)
 {
-    session_opt_t *so = ss->so;
     unsigned char sealed[COOKIE_MAX_SIZE / 2];
     char hex[COOKIE_MAX_SIZE], mtime[MTIME_SIZE], aad[128];
     char *buf = NULL;
-    size_t sz;
+    size_t sz = 0;
+    int rc = ~0;
     time_t now;
 
     dbg_err_if (ss == NULL);
@@ -192,31 +91,27 @@ static int session_client_save(session_t *ss)
                 "session data too big for client-side sessions");
 
     dbg_err_sif ((now = time(NULL)) == (time_t) -1);
-    dbg_err_if (u_snprintf(mtime, sizeof mtime, "%d", (int) now));
+    dbg_err_if (u_snprintf(mtime, sizeof mtime, "%lld", (long long) now));
     dbg_err_if (session_client_aad(ss, mtime, aad, sizeof aad));
 
     /* a fresh nonce for every save */
     dbg_err_if(kc_random(sealed, KC_AEAD_NONCE));
-    dbg_err_if(kc_aead_seal(so->aead_key, sealed, aad, strlen(aad), buf, sz,
+    dbg_err_if(kc_aead_seal(ss->so->aead_key, sealed, aad, strlen(aad), buf, sz,
                 sealed + KC_AEAD_NONCE, sealed + KC_AEAD_NONCE + sz));
     dbg_err_if(u_hexncpy_s(hex, sizeof hex, (const char *) sealed,
                 sz + AEAD_EXTRA, HEXCPY_ENCODE) <= 0);
 
     /* The formatter checks the complete cookie, including attributes. */
     dbg_err_if(session_client_cookies(ss, hex, mtime));
-    ss->mtime = (int) now;
-
-    kc_cleanse(buf, sz);
-    u_free(buf);
-
-    return 0;
+    ss->mtime = now;
+    rc = 0;
 err:
-    if(buf)
-    {
-        kc_cleanse(buf, sz);
-        u_free(buf);
-    }
-    return ~0;
+    kc_cleanse(sealed, sizeof sealed);
+    kc_cleanse(aad, sizeof aad);
+    kc_cleanse(hex, sizeof hex);
+    kc_cleanse(buf, sz);
+    U_FREE(buf);
+    return rc;
 }
 
 /* the current format: nothing is read unless the tag matches */
@@ -227,8 +122,10 @@ static int session_client_load_aead(session_t *ss, const char *data,
     char plain[COOKIE_MAX_SIZE + 1], aad[128];
     ssize_t c;
     size_t n;
-    int rc;
+    time_t when;
+    int rc = ~0;
 
+    nop_err_if(session_prv_parse_time(mtime, &when));
     nop_err_if(strlen(data) > 2 * (COOKIE_MAX_SIZE + AEAD_EXTRA));
     nop_err_if((c = u_hexncpy_s((char *) sealed, sizeof sealed, data,
                     strlen(data), HEXCPY_DECODE)) <= AEAD_EXTRA);
@@ -240,14 +137,14 @@ static int session_client_load_aead(session_t *ss, const char *data,
                 sealed + KC_AEAD_NONCE, n, sealed + KC_AEAD_NONCE + n,
                 (unsigned char *) plain));
 
-    ss->mtime = strtoul(mtime, NULL, 0);
+    ss->mtime = when;
     ss->raw = 1;
     rc = session_prv_load_from_buf(ss, plain, n);
-    kc_cleanse(plain, n);
-
-    return rc;
 err:
-    return ~0;
+    kc_cleanse(plain, sizeof plain);
+    kc_cleanse(sealed, sizeof sealed);
+    kc_cleanse(aad, sizeof aad);
+    return rc;
 }
 
 static int session_client_load(session_t *ss)
@@ -259,10 +156,6 @@ static int session_client_load(session_t *ss)
     data = request_get_cookie(ss->rq, KL1_CLISES_DATA);
     mtime = request_get_cookie(ss->rq, KL1_CLISES_MTIME);
     nop_err_if(data == NULL || mtime == NULL);
-
-    /* a session saved before 4.0 (remove in 5.0) */
-    if(request_get_cookie(ss->rq, KL1_CLISES_HMAC))
-        return session_client_load_hmac(ss);
 
     return session_client_load_aead(ss, data, mtime);
 err:
@@ -316,42 +209,8 @@ err:
 /* this function will be called once by the server during startup */
 int session_client_module_init(u_config_t *config, session_opt_t *so)
 {
-    u_config_t *c;
-    const char *v;
-
-    /* config may be NULL */
-    dbg_err_if (so == NULL);
-    
-    /* default */
-    so->hash = KC_SHA256;
-
-    /* always enable encryption for client-side sessions */
-    if(!so->encrypt)
-        warn("encryption is required for client side session");
+    u_unused_args(config);
+    dbg_return_if (so == NULL, ~0);
     so->encrypt = 1;
-
-    if(config && !u_config_get_subkey(config, "client", &c))
-    {
-        /* sha256, md5, sha1 or ripemd160 */
-        if((v = u_config_get_subkey_value(c, "hash_function")) != NULL &&
-                (so->hash = kc_md_from_name(v)) == 0)
-            warn_err("config error: bad hash_function");
-    }
-
-    /* gen HMAC key */
-    dbg_err_if(kc_random(so->hmac_key, HMAC_KEY_LEN));
-
-    /* HMAC with our key and the chosen hash algorithm (the format before
-       4.0, read only) */
-    dbg_err_if(kc_hmac_new(so->hash, so->hmac_key, HMAC_KEY_LEN, &so->hmac));
-
-    /* the AES-256-GCM key of the current format */
-    dbg_err_if(kc_random(so->aead_key, KC_AEAD_KEY));
-
-
     return 0;
-err:
-    return ~0;
 }
-
-

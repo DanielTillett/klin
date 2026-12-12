@@ -10,6 +10,8 @@
 #include "klin_conf.h"
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
@@ -244,7 +246,8 @@ err:
 static int session_mem_save(session_t *ss)
 {
     char *buf = NULL;
-    size_t sz;
+    size_t sz = 0;
+    int rc = ~0;
 
     dbg_err_if (ss == NULL);
     
@@ -254,12 +257,11 @@ static int session_mem_save(session_t *ss)
     /* add the session to the in-memory session list */
     dbg_err_if(session_mem_add(ss->so, ss->filename, buf, sz, time(0)));
 
-    U_FREE(buf);
-
-    return 0;
+    rc = 0;
 err:
+    kc_cleanse(buf, sz);
     U_FREE(buf);
-    return ~0;
+    return rc;
 }
 
 static int session_mem_load(session_t *ss)
@@ -358,6 +360,20 @@ err:
     return ~0;
 }
 
+static int session_mem_limit(const char *s, size_t *limit)
+{
+    unsigned long long n;
+
+    if(!*s || s[strspn(s, "0123456789")])
+        return ~0;
+    errno = 0;
+    n = strtoull(s, NULL, 10);
+    if(errno == ERANGE || n > SIZE_MAX)
+        return ~0;
+    *limit = (size_t) n;
+    return 0;
+}
+
 /* this function will be called once by the server during startup */
 int session_mem_module_init(u_config_t *config, session_opt_t *so)
 {
@@ -369,16 +385,18 @@ int session_mem_module_init(u_config_t *config, session_opt_t *so)
     dbg_err_if (so == NULL);
 
     /* defaults */
-    so->max_count = 0;  /* no limits */
-    so->mem_limit = 0;  /* no limits */
+    so->max_count = 10000;
+    so->mem_limit = 16 * 1024 * 1024;
 
     if(config && u_config_get_subkey(config, "memory", &c) == 0)
     {
         if((v = u_config_get_subkey_value(c, "max_count")) != NULL)
-            so->max_count = atoi(v);
+            warn_err_ifm(session_mem_limit(v, &so->max_count),
+                    "bad session.memory.max_count");
 
         if((v = u_config_get_subkey_value(c, "limit")) != NULL)
-            so->mem_limit = atoi(v);
+            warn_err_ifm(session_mem_limit(v, &so->mem_limit),
+                    "bad session.memory.limit");
     }
 
     /* setup ppc parent <-> child channel */

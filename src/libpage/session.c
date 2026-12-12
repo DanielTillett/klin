@@ -8,19 +8,12 @@
  */
 
 #include "klin_conf.h"
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <sys/time.h>
-#include <stdio.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <time.h>
 #include <ctype.h>
-#include <unistd.h>
-#include <fcntl.h>
-#ifdef SSL_ON
 #include <klin/crypto.h>
-#include <klin/ccipher.h>
-#endif 
 #include <u/libu.h>
 #include <klin/session.h>
 #include <klin/request.h>
@@ -33,7 +26,13 @@
 enum {
     DEFAULT_SESSION_EXPIRATION = 60*20,     /* idle: 20 minutes          */
     DEFAULT_SESSION_LIFETIME = 60*60*8,     /* absolute: 8 hours         */
-    CSRF_TOKEN_BYTES = 32
+    CSRF_TOKEN_BYTES = 32,
+    SESSION_LINE_MAX = 64 * 1024,
+    SESSION_VARS_MAX = 1024,
+    SESSION_AEAD_EXTRA = KC_AEAD_NONCE + KC_AEAD_TAG,
+    SESSION_SEALED_KEY = CIPHER_KEY_LEN + SESSION_AEAD_EXTRA,
+    /* Include room for deflate overhead on incompressible input. */
+    SESSION_WIRE_MAX = SESSION_VARS_MAX * SESSION_LINE_MAX * 9 / 8 + 256
 };
 
 enum {
@@ -50,6 +49,31 @@ static const char SID_NAME[] = "klin_sid";
    release, so an upgrade does not log every user out */
 static const char SID_NAME_OLD[] = "klone_sid";
 
+static int session_is_good_id(const char *id);
+static int session_write_vars(session_t *ss, io_t *out);
+static int session_set_internal(session_t *ss, const char *name,
+        const char *value);
+static int session_del_internal(session_t *ss, const char *name);
+
+static int session_key_name(const char *name)
+{
+    return !strcasecmp(name, SESSION_KEY_VAR) ||
+        !strcasecmp(name, SESSION_KEY_VAR_OLD) ||
+        !strcasecmp(name, "KL1_CIPHER_KEY");
+}
+
+static int session_reserved(const char *name)
+{
+    return session_key_name(name) || !strcasecmp(name, CREATED_VAR) ||
+        !strcasecmp(name, CSRF_VAR);
+}
+
+static void session_free_var(var_t *v)
+{
+    kc_cleanse(KLIN_UNCONST(var_get_value(v)), var_get_value_size(v));
+    var_free(v);
+}
+
 /* a page written before KLone was renamed Klin may set the cipher key under
    its old name: give it the new one, so it is saved and found as the key */
 static void session_adopt_old_key_var(session_t *ss)
@@ -62,7 +86,7 @@ static void session_adopt_old_key_var(session_t *ss)
     if(vars_get(ss->vars, SESSION_KEY_VAR) == NULL)
         dbg_if(var_set_name(v, SESSION_KEY_VAR));
     else if(!vars_del(ss->vars, v))     /* the new name wins */
-        var_free(v);
+        session_free_var(v);
 }
 
 int session_prv_add_cookie(session_t *ss, header_t *h, const char *name,
@@ -94,11 +118,10 @@ typedef struct save_cb_params_s save_cb_params_t;
 int session_module_term(session_opt_t *so)
 {
     if (so)
+    {
         dbg_if(atoms_free(so->atoms));
-#ifdef SSL_ON
-    if (so)
-        kc_hmac_free(so->hmac);
-#endif
+        kc_cleanse(so, sizeof *so);
+    }
     U_FREE(so);
 
     return 0;
@@ -198,22 +221,19 @@ int session_module_init(u_config_t *config, session_opt_t **pso)
         if(so->encrypt)
             warn_err("config error: encryption is enabled but no SSL "
                      "lib is linked");
-#else
-
-        /* the cipher, the random key and IV */
-        so->cipher = KC_AES_256_CBC;
-
-        /* key and iv for client-side session */
-        dbg_err_if(kc_random(so->cipher_key, CIPHER_KEY_LEN));
-        dbg_err_if(kc_random(so->cipher_iv, CIPHER_IV_LEN));
-
-        /* create a random key and iv to crypt the SESSION_KEY_VAR variable */
-        dbg_err_if(kc_random(so->session_key, CIPHER_KEY_LEN));
-        dbg_err_if(kc_random(so->session_iv, CIPHER_IV_LEN));
-
-
 #endif
     } /* if "session" exists */
+
+#ifdef SSL_ON
+    /* Initialize secrets even when no session section was supplied.
+       The legacy cipher and IV fields are never used for GCM. */
+    so->cipher = KC_AES_256_CBC;
+    dbg_err_if(kc_random(so->cipher_key, CIPHER_KEY_LEN));
+    dbg_err_if(kc_random(so->cipher_iv, CIPHER_IV_LEN));
+    dbg_err_if(kc_random(so->session_key, CIPHER_KEY_LEN));
+    dbg_err_if(kc_random(so->session_iv, CIPHER_IV_LEN));
+    dbg_err_if(kc_random(so->aead_key, sizeof so->aead_key));
+#endif
 
     /* per-type configuration init */
     if(so->type == SESSION_TYPE_MEMORY)
@@ -238,31 +258,47 @@ err:
 
 int session_prv_calc_maxsize(var_t *v, void *p)
 {
-    const char *name;
-    size_t *psz = (size_t*)p;
+    size_t *sz = p, n, len;
+    const char *name = var_get_name(v);
 
-    dbg_err_if (v == NULL);
-    dbg_err_if ((name = var_get_name(v)) == NULL);
-    dbg_err_if (psz == NULL);
-
-#ifdef SSL_ON
-    if(*psz == 0)
-    {   /* a block plus the padding block */
-        *psz = CODEC_CIPHER_BLOCK_LEN * 2;
+    dbg_return_if (!name || !sz, ~0);
+    n = strlen(name);
+    len = var_get_value_size(v);
+    if(n > SESSION_LINE_MAX || len > SESSION_LINE_MAX)
+    {
+        *sz = 0;
+        return ~0;
     }
-    if(!strcmp(name, SESSION_KEY_VAR) || !strcmp(name, SESSION_KEY_VAR_OLD))
-        *psz += 3 * CODEC_CIPHER_BLOCK_LEN; /* URL encoding after padding */
-#endif
+    /* URL encoding, '=' and newline. A sealed key is already hex. */
+    len = session_key_name(name) ? 2 * SESSION_SEALED_KEY : 3 * len;
+    *sz += U_MIN(3 * n + 2 + len, SESSION_LINE_MAX);
+    return 0;
+}
 
-    /* name= */
-    *psz += 3 * strlen(name) + 3;
-
-    /* value */
-    *psz += 3 * var_get_value_size(v) + 1;
-
+/* Both server-side envelopes use nonce || ciphertext || tag. The keys
+   are independent, and both envelopes are bound to this session id. */
+#ifdef SSL_ON
+static int session_seal(session_t *ss, const unsigned char *key,
+        const void *plain, size_t n, unsigned char *sealed)
+{
+    dbg_err_if(!session_is_good_id(ss->id));
+    dbg_err_if(kc_random(sealed, KC_AEAD_NONCE));
+    dbg_err_if(kc_aead_seal(key, sealed, ss->id, strlen(ss->id), plain, n,
+                sealed + KC_AEAD_NONCE, sealed + KC_AEAD_NONCE + n));
     return 0;
 err:
     return ~0;
+}
+
+#endif
+
+static int session_open(session_t *ss, const unsigned char *key,
+        const unsigned char *sealed, size_t n, unsigned char *plain)
+{
+    nop_return_if(!session_is_good_id(ss->id) || n <= SESSION_AEAD_EXTRA, ~0);
+    n -= SESSION_AEAD_EXTRA;
+    return kc_aead_open(key, sealed, ss->id, strlen(ss->id),
+            sealed + KC_AEAD_NONCE, n, sealed + KC_AEAD_NONCE + n, plain);
 }
 
 int session_prv_load_from_buf(session_t *ss, char *buf, size_t size)
@@ -284,6 +320,8 @@ int session_prv_load_from_buf(session_t *ss, char *buf, size_t size)
 err:
     if(io)
         io_free(io);
+    if(ss && ss->vars)
+        (void) session_clean(ss);
     return ~0;
 }
 
@@ -298,38 +336,39 @@ int session_prv_save_to_buf(session_t *ss, char **pbuf, size_t *psz)
     dbg_err_if (pbuf == NULL);
     dbg_err_if (psz == NULL);
  
-    /* calc the maximum session data size (exact calc requires url encoding and
-       codec transformation knowledge) */
-    vars_foreach(ss->vars, session_prv_calc_maxsize, (void*)&sz);
+    dbg_err_if(vars_count(ss->vars) > SESSION_VARS_MAX);
+    session_adopt_old_key_var(ss);
+    vars_foreach(ss->vars, session_prv_calc_maxsize, &sz);
+    dbg_err_if(!sz);
+    if(ss->so->compress)
+        sz += sz / 8 + 128;
 
-    /* alloc a big-enough block to save the session data */
-    buf = u_malloc(sz);
-    dbg_err_if(buf == NULL);
-
-    /* create a big-enough in-memory io object */
-    dbg_err_if(io_mem_create(buf, sz, 0, &io));
-
-    /* save the session to the in-memory io */
-    dbg_err_if(session_prv_save_to_io(ss, io));
-
-    /* remove all codecs to get the right size of 'buf'. we need to remove 
-       the codecs because some of them buffer data until last codec->flush() 
-       is called (and it's not possible to flush codecs without removing them */
-    dbg_err_if(io_codecs_remove(io));
-
-    /* get the number of bytes written to the io (so to 'buf') */
-    dbg_err_if((written = io_tell(io)) < 0);
-
+    /* Reserve the envelope around the serialized data for in-place GCM. */
+    dbg_err_if((buf = u_malloc(sz + SESSION_AEAD_EXTRA)) == NULL);
+    dbg_err_if(io_mem_create(buf + (ss->so->encrypt && !ss->raw ?
+                    KC_AEAD_NONCE : 0), sz, 0, &io));
+    dbg_err_if(session_write_vars(ss, io));
+    dbg_err_if((written = io_tell(io)) <= 0);
     io_free(io);
     io = NULL;
 
+    if(ss->so->encrypt && !ss->raw)
+    {
+#ifdef SSL_ON
+        dbg_err_if(session_seal(ss, ss->so->cipher_key, buf + KC_AEAD_NONCE,
+                    (size_t) written, (unsigned char *) buf));
+        written += SESSION_AEAD_EXTRA;
+#else
+        goto err;
+#endif
+    }
     *pbuf = buf;
     *psz = (size_t) written;
-
     return 0;
 err:
     if(io)
         io_free(io);
+    kc_cleanse(buf, sz + SESSION_AEAD_EXTRA);
     U_FREE(buf);
     return ~0;
 }
@@ -353,26 +392,31 @@ static int session_is_good_id(const char *id)
 
 static int session_set_filename(session_t *ss)
 {
-    const char *a = NULL;
-    char old[U_FILENAME_MAX];
-    struct stat st;
+    const char *a, *name = ss->id;
+#ifdef SSL_OPENSSL
+    unsigned char md[KC_MD_MAX];
+    char hex[2 * KC_MD_MAX + 1];
+    size_t n;
+#endif
 
-    dbg_return_if (ss->id[0] == '\0', ~0);
-
+    dbg_return_if (!session_is_good_id(ss->id), ~0);
+    if(ss->so->type == SESSION_TYPE_CLIENT)
+        return 0;
     dbg_err_if((a = request_get_addr(ss->rq)) == NULL);
-
-    dbg_err_if(u_path_snprintf(ss->filename, U_FILENAME_MAX,
-            U_PATH_SEPARATOR, "%s/klin_sess_%s_%s", ss->so->path, ss->id, a));
-
-    /* a session file saved before KLone was renamed Klin: take it over
-       under the new name, so loading, saving and removal all use one file */
-    if(ss->so->type == SESSION_TYPE_FILE && stat(ss->filename, &st) != 0 &&
-            !u_path_snprintf(old, U_FILENAME_MAX, U_PATH_SEPARATOR,
-                "%s/klone_sess_%s_%s", ss->so->path, ss->id, a) &&
-            stat(old, &st) == 0)
-        dbg_if(rename(old, ss->filename));
-
-    return 0;
+#ifndef OS_WIN
+    if(ss->so->private_path)
+        dbg_err_if(session_private_path(ss->so));
+#endif
+#ifdef SSL_OPENSSL
+    if(ss->so->type == SESSION_TYPE_FILE)
+    {
+        dbg_err_if(kc_digest(KC_SHA256, ss->id, strlen(ss->id), md, &n));
+        u_tohex(hex, (const char *) md, n);
+        name = hex;
+    }
+#endif
+    return u_path_snprintf(ss->filename, sizeof ss->filename,
+            U_PATH_SEPARATOR, "%s/klin_sess_%s_%s", ss->so->path, name, a);
 err:
     return ~0;
 }
@@ -393,9 +437,6 @@ static int session_gen_id(session_t *ss)
         ss->id_pending = 1;
         return 0;
     }
-
-    /* Remove previous SID, if any. */ 
-    dbg_err_if (session_set_cookie(ss, ss->so->name, NULL));
 
     /* Set the cookie ID. */
     dbg_err_if (session_set_cookie(ss, ss->so->name, ss->id));
@@ -428,14 +469,6 @@ int session_priv_set_id(session_t *ss, const char *sid)
     return session_prv_set_id(ss, sid); /* backward compatibility */
 }
 
-int session_load(session_t *ss)
-{
-    dbg_return_if (ss == NULL, ~0);
-    dbg_return_if (ss->load == NULL, ~0);
-
-    return ss->load(ss);
-}
-
 /* does the session hold anything but the variables it keeps for itself? */
 static int session_has_user_vars(session_t *ss)
 {
@@ -443,8 +476,8 @@ static int session_has_user_vars(session_t *ss)
     size_t i;
 
     for (i = 0; (v = vars_getn(ss->vars, i)) != NULL; ++i)
-        if (strcmp(var_get_name(v), CREATED_VAR) &&
-                strcmp(var_get_name(v), CSRF_VAR))
+        if (strcasecmp(var_get_name(v), CREATED_VAR) &&
+                strcasecmp(var_get_name(v), CSRF_VAR))
             return 1;
 
     return 0;
@@ -455,28 +488,40 @@ static int session_set_created(session_t *ss)
     char now[32];
 
     dbg_err_if (u_snprintf(now, sizeof now, "%lld", (long long) time(NULL)));
-    dbg_err_if (session_set(ss, CREATED_VAR, now));
+    dbg_err_if (session_set_internal(ss, CREATED_VAR, now));
 
     return 0;
 err:
     return ~0;
 }
 
-/* past the absolute timeout? (a session saved before there was one starts
-   counting now) */
-static int session_too_old(session_t *ss)
+int session_prv_parse_time(const char *s, time_t *out)
 {
-    const char *v = session_get(ss, CREATED_VAR);
+    long long n;
+    time_t t;
 
-    if (ss->so->max_life == 0)
-        return 0;
-    if (v == NULL)
-    {
-        dbg_if (session_set_created(ss));
-        return 0;
-    }
+    nop_return_if(!s || !*s || s[strspn(s, "0123456789")], ~0);
+    errno = 0;
+    n = strtoll(s, NULL, 10);
+    t = (time_t) n;
+    nop_return_if(errno == ERANGE || n <= 0 || (long long) t != n, ~0);
+    *out = t;
+    return 0;
+}
 
-    return (long long) time(NULL) - atoll(v) > ss->so->max_life;
+static int session_expired(session_t *ss)
+{
+    var_t *v = vars_get(ss->vars, CREATED_VAR);
+    const char *s = v ? var_get_value(v) : NULL;
+    time_t created, now = time(NULL);
+    double idle = difftime(now, ss->mtime);
+
+    if(!s || session_prv_parse_time(s, &created) ||
+            var_get_value_size(v) > strlen(s) + 1)
+        return 1;
+    return idle < -60 || idle > ss->so->max_age ||
+        difftime(created, now) > 60 || (ss->so->max_life &&
+        difftime(now, created) > ss->so->max_life);
 }
 
 /* drop the session id: the next save draws a new one */
@@ -493,11 +538,26 @@ static void session_forget(session_t *ss)
 static void session_expire(session_t *ss)
 {
     u_dbg("session %s expired", ss->id);
-    (void) session_clean(ss);
-    (void) ss->remove(ss);
-    if(ss->so->type != SESSION_TYPE_CLIENT)
-        (void) session_set_cookie(ss, ss->so->name, NULL);
+    (void) session_remove(ss);
+    ss->removed = 0;
     session_forget(ss);
+}
+
+/* Enforce the same validity checks on an explicit reload and at creation. */
+int session_load(session_t *ss)
+{
+    dbg_return_if (!ss || !ss->load, ~0);
+    if(ss->load(ss) || !session_has_user_vars(ss))
+    {
+        session_forget(ss);
+        return ~0;
+    }
+    if(session_expired(ss))
+    {
+        session_expire(ss);
+        return ~0;
+    }
+    return 0;
 }
 
 int session_save(session_t *ss)
@@ -548,6 +608,9 @@ int session_remove(session_t *ss)
         (void) session_set_cookie(ss, ss->so->name, NULL);
 
     rc = ss->remove(ss);
+    if(!rc && strcmp(ss->so->name, SID_NAME_OLD) &&
+            request_get_cookie(ss->rq, SID_NAME_OLD))
+        rc = session_set_cookie(ss, SID_NAME_OLD, NULL);
     if(rc == 0)
     {
         ss->removed = 1;
@@ -578,7 +641,7 @@ int session_prv_init(session_t *ss, request_t *rq, response_t *rs)
     sid = request_get_cookie(ss->rq, ss->so->name);
     if(sid == NULL && !strcmp(ss->so->name, SID_NAME))
         sid = request_get_cookie(ss->rq, SID_NAME_OLD);
-    if(sid)
+    if(sid && session_is_good_id(sid))
         dbg_err_if(session_prv_set_id(ss, sid));
 
     return 0;
@@ -586,91 +649,126 @@ err:
     return ~0;
 }
 
-int session_prv_load_from_io(session_t *ss, io_t *io)
-{
-    u_string_t *line = NULL;
-    var_t *v = NULL;
-    codec_t *unzip = NULL, *decrypt = NULL;
-    unsigned char key[CODEC_CIPHER_KEY_BUFSZ];
-    size_t ksz;
-
-    dbg_return_if (ss == NULL, ~0);
-    dbg_return_if (io == NULL, ~0);
-
+/* Authenticate the complete envelope before decoding even the first
+   variable or passing data to the decompressor. */
 #ifdef SSL_ON
-    if(ss->so->encrypt && !ss->raw)
+static int session_unseal_stream(session_t *ss, io_t *in, io_t **out,
+        unsigned char **plain, size_t *len)
+{
+    u_buf_t *sealed = NULL;
+    char block[8192];
+    ssize_t n;
+    int rc = ~0;
+
+    dbg_err_if(u_buf_create(&sealed));
+    while((n = io_read(in, block, sizeof block)) > 0)
     {
-        dbg_err_if(codec_cipher_create(CIPHER_DECRYPT, ss->so->cipher, 
-            ss->so->cipher_key, ss->so->cipher_iv, &decrypt)); 
-        dbg_err_if(io_codec_add_tail(io, decrypt));
-        decrypt = NULL; /* io_t owns it after io_codec_add_tail */
+        nop_err_if(u_buf_len(sealed) + (size_t) n > SESSION_WIRE_MAX);
+        dbg_err_if(u_buf_append(sealed, block, (size_t) n));
     }
-#else
-    u_unused_args(key, ksz);
+    nop_err_if(n < 0 || u_buf_len(sealed) <= SESSION_AEAD_EXTRA);
+    *len = u_buf_len(sealed) - SESSION_AEAD_EXTRA;
+    dbg_err_if(!(*plain = u_malloc(*len)));
+    nop_err_if(session_open(ss, ss->so->cipher_key,
+                u_buf_ptr(sealed), (size_t) u_buf_len(sealed), *plain));
+    dbg_err_if(io_mem_create((char *) *plain, *len, 0, out));
+    rc = 0;
+err:
+    if(sealed)
+        u_buf_free(sealed);
+    return rc;
+}
 #endif
 
+int session_prv_load_from_io(session_t *ss, io_t *io)
+{
+    u_string_t *line = NULL, *record = NULL;
+    io_t *decrypted = NULL;
+    codec_t *unzip = NULL;
+    unsigned char key[CIPHER_KEY_LEN], sealed[SESSION_SEALED_KEY + 1];
+    unsigned char *plain = NULL;
+    size_t len = 0, count = 0;
+    char first;
+    ssize_t n;
+    var_t *v;
+    int rc = ~0;
+
+    dbg_return_if (!ss || !ss->vars, ~0);
+    dbg_err_if (!io);
+    dbg_err_if(session_clean(ss));
+    if(ss->so->encrypt && !ss->raw)
+    {
+#ifdef SSL_ON
+        nop_err_if(session_unseal_stream(ss, io, &decrypted, &plain, &len));
+        io = decrypted;
+#else
+        goto err;
+#endif
+    }
 #ifdef HAVE_LIBZ
     if(ss->so->compress)
     {
         dbg_err_if(codec_gzip_create(GZIP_UNCOMPRESS, &unzip));
         dbg_err_if(io_codec_add_tail(io, unzip));
-        unzip = NULL; /* io_t owns it after io_codec_add_tail */
+        unzip = NULL;
     }
 #endif
 
     dbg_err_if(u_string_create(NULL, 0, &line));
-
-    while(u_getline(io, line) == 0)
+    dbg_err_if(u_string_create(NULL, 0, &record));
+    /* Only zero bytes before a new record is clean EOF. Once the first
+       byte arrives, a complete newline-terminated record is mandatory. */
+    while((n = io_getc(io, &first)) == 1)
     {
-        if(u_string_len(line))
+        nop_err_if(!first || first == '\n' || ++count > SESSION_VARS_MAX);
+        nop_err_if(u_getline_limit(io, line, SESSION_LINE_MAX - 1));
+        dbg_err_if(u_string_set(record, &first, 1));
+        dbg_err_if(u_string_append(record, u_string_c(line), u_string_len(line)));
+        nop_err_if(vars_add_urlvar(ss->vars, u_string_c(record), &v));
+        if(session_key_name(var_get_name(v)))
+            dbg_err_if(var_set_name(v, SESSION_KEY_VAR));
+        if(session_reserved(var_get_name(v)))
+            nop_err_if(vars_countn(ss->vars, var_get_name(v)) != 1);
+        if(session_key_name(var_get_name(v)))
         {
-            dbg_err_if(vars_add_urlvar(ss->vars, u_string_c(line), &v));
+            const char *hex = var_get_value(v);
 
-            /* a session saved before KLone was renamed Klin */
-            if(!strcmp(var_get_name(v), SESSION_KEY_VAR_OLD))
-                dbg_err_if(var_set_name(v, SESSION_KEY_VAR));
-
-#ifdef SSL_ON
-            if(!strcmp(var_get_name(v), SESSION_KEY_VAR))
-            {
-                /* decrypt key and save it to key */
-                memset(key, 0, sizeof(key));
-				ksz = sizeof(key);
-                dbg_ifb(u_cipher_decrypt(KC_AES_256_CBC, ss->so->session_key,
-                    ss->so->session_iv, (char *)key, &ksz, 
-                    var_get_value(v), var_get_value_size(v)))
-                {
-                    /* drop the key that does not decrypt (vars_del() only
-                       unlinks it: found by fuzzing, it leaked) */
-                    if(vars_del(ss->vars, v) == 0)
-                        var_free(v);
-                    v = NULL;
-                } else {
-                    /* save it to the var list */
-                    dbg_err_if(var_set_bin_value(v, key, ksz));
-                }
-
-            }
-#endif
+            nop_err_if(!hex || var_get_value_size(v) != 2 * SESSION_SEALED_KEY ||
+                    strspn(hex, "0123456789abcdefABCDEF") != 2 * SESSION_SEALED_KEY);
+            nop_err_if(u_hexncpy_s((char *) sealed, sizeof sealed, hex,
+                        2 * SESSION_SEALED_KEY, HEXCPY_DECODE) != SESSION_SEALED_KEY);
+            nop_err_if(session_open(ss, ss->so->session_key, sealed,
+                        SESSION_SEALED_KEY, key));
+            dbg_err_if(var_set_bin_value(v, key, sizeof key));
+            kc_cleanse(key, sizeof key);
         }
     }
-
-    /* remove set codecs and flush */
-    io_codecs_remove(io);
-
-    u_string_free(line);
-
-    return 0;
+    nop_err_if(n != 0 || count == 0);
+    rc = 0;
 err:
-    if(io)
-        io_codecs_remove(io);
-    if(decrypt)
-        codec_free(decrypt);
+    if(io && io_codecs_remove(io))
+        rc = ~0;
+    if(decrypted)
+        io_free(decrypted);
     if(unzip)
         codec_free(unzip);
     if(line)
+    {
+        kc_cleanse(KLIN_UNCONST(u_string_c(line)), u_string_len(line));
         u_string_free(line);
-    return ~0;
+    }
+    if(record)
+    {
+        kc_cleanse(KLIN_UNCONST(u_string_c(record)), u_string_len(record));
+        u_string_free(record);
+    }
+    kc_cleanse(key, sizeof key);
+    kc_cleanse(sealed, sizeof sealed);
+    kc_cleanse(plain, len);
+    U_FREE(plain);
+    if(rc)
+        (void) session_clean(ss);
+    return rc;
 }
 
 /* FNV-1a over 'n' bytes of 'p' */
@@ -720,7 +818,11 @@ int session_prv_commit(session_t *ss)
     dbg_return_if (ss == NULL, ~0);
 
     if (ss->so->type != SESSION_TYPE_CLIENT)
+    {
+        if (ss->removed || !session_has_user_vars(ss))
+            return 0;
         return ss->id[0] == '\0' ? session_prv_set_id(ss, NULL) : 0;
+    }
 
     if (ss->committed == SESSION_COMMIT_REMOVE_FAILED)
         ss->committed = SESSION_COMMIT_FAILED;
@@ -755,7 +857,10 @@ int session_free(session_t *ss)
         dbg_if(ss->term(ss));
 
         if(ss->vars)
+        {
+            (void) session_clean(ss);
             vars_free(ss->vars);
+        }
 
         U_FREE(ss);
     }
@@ -834,6 +939,13 @@ const char *session_get_id (session_t *ss)
  */
 int session_set(session_t *ss, const char *name, const char *value)
 {
+    nop_return_if(!name || session_reserved(name), ~0);
+    return session_set_internal(ss, name, value);
+}
+
+static int session_set_internal(session_t *ss, const char *name,
+        const char *value)
+{
     var_t *v = NULL;
 
     dbg_err_if (ss == NULL);
@@ -874,14 +986,12 @@ err:
  */
 int session_age(session_t *ss)
 {
-    time_t now;
+    double age;
 
     dbg_return_if (ss == NULL, -1);
 
-    now = time(0);
-
-    /* ss->mtime must has been set into session_X_create funcs */
-    return (int)(now - ss->mtime); /* in seconds */
+    age = difftime(time(NULL), ss->mtime);
+    return age > INT_MAX ? INT_MAX : age < 0 ? 0 : (int) age;
 }
 
 /** 
@@ -903,7 +1013,7 @@ int session_clean(session_t *ss)
     while((v = vars_getn(ss->vars, 0)) != NULL)
     {
         dbg_err_if(vars_del(ss->vars, v));
-        var_free(v);
+        session_free_var(v);
     }
 
     return 0;
@@ -926,6 +1036,12 @@ err:
  */
 int session_del(session_t *ss, const char *name)
 {
+    nop_return_if(!name || session_reserved(name), ~0);
+    return session_del_internal(ss, name);
+}
+
+static int session_del_internal(session_t *ss, const char *name)
+{
     var_t *v = NULL;
 
     dbg_err_if (ss == NULL);
@@ -933,7 +1049,7 @@ int session_del(session_t *ss, const char *name)
     
     dbg_err_if((v = vars_get(ss->vars, name)) == NULL);
     dbg_err_if(vars_del(ss->vars, v));
-    var_free(v);
+    session_free_var(v);
 
     return 0;
 err:
@@ -969,24 +1085,18 @@ int session_set_cipher_key(session_t *ss, const char *data, size_t sz)
     dbg_err_if(data == NULL);
     dbg_err_if(sz == 0);
 
-    /* remove the old key if it has been set */
-    if((v = vars_get(ss->vars, SESSION_KEY_VAR)) != NULL)
-    {
-        dbg_err_if(vars_del(ss->vars, v));
-        v = NULL;
-    }
-
-    /* may contain \0 values; treat it as opaque binary data */
+    /* Copy first, since data may point into the existing variable. */
     dbg_err_if(var_bin_create(SESSION_KEY_VAR, (const unsigned char *)data,
-        sz, &v));
-
+                sz, &v));
+    if(vars_get(ss->vars, SESSION_KEY_VAR))
+        dbg_err_if(session_del_internal(ss, SESSION_KEY_VAR));
     dbg_err_if(vars_add(ss->vars, v));
     v = NULL;
 
     return 0;
 err:
     if(v)
-        var_free(v);
+        session_free_var(v);
     return ~0;
 }
 
@@ -1025,7 +1135,7 @@ int session_get_cipher_key(session_t *ss, char *buf, size_t *psz)
 
     vsize = var_get_value_size(v);
 
-    dbg_err_if(vsize >= *psz);
+    dbg_err_if(vsize > *psz);
 
     memcpy(buf, var_get_value(v), vsize);
 
@@ -1041,28 +1151,34 @@ err:
 
 int session_prv_save_to_io(session_t *ss, io_t *out)
 {
-    save_cb_params_t prm; 
-    codec_t *zip = NULL, *cencrypt = NULL;
+    char *buf = NULL;
+    size_t sz = 0;
+    int rc = ~0;
 
-    dbg_err_if (ss == NULL);
-    dbg_err_if (out == NULL);
+    dbg_return_if (!ss || !out, ~0);
+    if(!ss->so->encrypt || ss->raw)
+        return session_write_vars(ss, out);
+    dbg_err_if(session_prv_save_to_buf(ss, &buf, &sz));
+    dbg_err_if(io_write(out, buf, sz) != (ssize_t) sz || io_flush(out));
+    rc = 0;
+err:
+    kc_cleanse(buf, sz);
+    U_FREE(buf);
+    return rc;
+}
 
+static int session_write_vars(session_t *ss, io_t *out)
+{
+    save_cb_params_t prm;
+    codec_t *zip = NULL;
+
+    dbg_return_if(vars_count(ss->vars) > SESSION_VARS_MAX, ~0);
 #ifdef HAVE_LIBZ
     if(ss->so->compress)
     {
         dbg_err_if(codec_gzip_create(GZIP_COMPRESS, &zip));
         dbg_err_if(io_codec_add_tail(out, zip));
         zip = NULL; /* io_t owns it after io_codec_add_tail */
-    }
-#endif
-
-#ifdef SSL_ON
-    if(ss->so->encrypt && !ss->raw)
-    {
-        dbg_err_if(codec_cipher_create(CIPHER_ENCRYPT, ss->so->cipher, 
-            ss->so->cipher_key, ss->so->cipher_iv, &cencrypt));
-        dbg_err_if(io_codec_add_tail(out, cencrypt));
-        cencrypt = NULL; /* io_t owns it after io_codec_add_tail */
     }
 #endif
 
@@ -1078,7 +1194,7 @@ int session_prv_save_to_io(session_t *ss, io_t *out)
     dbg_err_if(prm.failed);
 
     /* remove all codecs and flush */
-    dbg_err_if(io_codecs_remove(out));
+    dbg_err_if(io_codecs_remove(out) || io_flush(out));
 
     return 0;
 err:
@@ -1086,8 +1202,6 @@ err:
         io_codecs_remove(out);
     if(zip)
         codec_free(zip);
-    if(cencrypt)
-        codec_free(cencrypt);
     return ~0;
 }
 
@@ -1099,15 +1213,17 @@ int session_prv_save_var(var_t *v, void *vp)
     char *uname = sname, *uvalue = svalue;
     save_cb_params_t *pprm = (save_cb_params_t*)vp;
 #ifdef SSL_ON
-    unsigned char ekey[CODEC_CIPHER_KEY_BUFSZ]; /* key + padding block */
-    size_t eksz = sizeof ekey;
+    unsigned char sealed[SESSION_SEALED_KEY];
+    char hex[2 * SESSION_SEALED_KEY + 1];
 #endif
     const char *value;
-    size_t nsz, vsz, value_size;
+    size_t nsz = 0, vsz = 0, value_size;
     int rc = ~0;
 
+    dbg_return_if (vp == NULL, ~0);
     dbg_err_if (v == NULL);
-    /* dbg_err_if (vp == NULL); */
+    dbg_err_if(strlen(var_get_name(v)) > SESSION_LINE_MAX ||
+            var_get_value_size(v) > SESSION_LINE_MAX);
 
     memset(sname, 0, NAMESZ);
     memset(svalue, 0, VALSZ);
@@ -1128,34 +1244,36 @@ int session_prv_save_var(var_t *v, void *vp)
         value_size = var_get_value_size(v);
 
 #ifdef SSL_ON
-        if(!strcmp(var_get_name(v), SESSION_KEY_VAR))
+        if(session_key_name(var_get_name(v)))
         {
-            err_err_ifm(value_size != CODEC_CIPHER_KEY_LEN,
-                    "bad encryption key; it must be %u bytes long",
-                    CODEC_CIPHER_KEY_LEN);
-
-            /* encrypt the key and save it to ekey */
-            dbg_err_if(u_cipher_encrypt(KC_AES_256_CBC,
-                pprm->ss->so->session_key, pprm->ss->so->session_iv,
-                (char *)ekey, &eksz, value, value_size));
-
-            /* Keep the in-memory key usable if the save fails or is retried. */
-            value = (const char *) ekey;
-            value_size = eksz;
+            dbg_err_if(value_size != CIPHER_KEY_LEN);
+            dbg_err_if(session_seal(pprm->ss, pprm->ss->so->session_key,
+                        value, value_size, sealed));
+            dbg_err_if(u_hexncpy_s(hex, sizeof hex, (const char *) sealed,
+                        sizeof sealed, HEXCPY_ENCODE) != 2 * SESSION_SEALED_KEY);
+            value = hex;
+            value_size = sizeof hex - 1;
         }
+#else
+        dbg_err_if(session_key_name(var_get_name(v)));
 #endif
 
         vsz = 1 + 3 * value_size;
         if(VALSZ <= vsz)
             dbg_err_if((uvalue = u_zalloc(vsz)) == NULL);
         dbg_err_if(u_urlncpy_s(uvalue, vsz, value, value_size, URLCPY_ENCODE) < 0);
-
-        dbg_err_if(io_printf(pprm->io, "%s=%s\n", uname, uvalue) < 0);
-    } else 
-        dbg_err_if(io_printf(pprm->io, "%s=\n", uname) < 0);
+    }
+    dbg_err_if(strlen(uname) + strlen(uvalue) + 2 > SESSION_LINE_MAX);
+    dbg_err_if(io_printf(pprm->io, "%s=%s\n", uname, uvalue) < 0);
 
     rc = 0; /* success */
 err:
+#ifdef SSL_ON
+    kc_cleanse(sealed, sizeof sealed);
+    kc_cleanse(hex, sizeof hex);
+#endif
+    kc_cleanse(uname, uname == sname ? sizeof sname : nsz);
+    kc_cleanse(uvalue, uvalue == svalue ? sizeof svalue : vsz);
     /* free heap buffers */
     if(uname && uname != sname)
         u_free(uname);
@@ -1189,6 +1307,8 @@ int session_regenerate_id(session_t *ss)
         (void) ss->remove(ss);
     ss->removed = 0;
 
+    if(vars_get(ss->vars, CSRF_VAR))
+        dbg_err_if(session_del_internal(ss, CSRF_VAR));
     dbg_err_if (session_gen_id(ss));
     dbg_err_if (session_set_filename(ss));
     dbg_err_if (session_set_created(ss));
@@ -1227,11 +1347,12 @@ const char *session_csrf_token(session_t *ss)
     dbg_err_if (u_random_bytes(raw, sizeof raw));
     dbg_err_if (u_hexncpy_s(hex, sizeof hex, (const char *) raw, sizeof raw,
                 HEXCPY_ENCODE) <= 0);
-    dbg_err_if (session_set(ss, CSRF_VAR, hex));
-
-    return session_get(ss, CSRF_VAR);
+    dbg_err_if (session_set_internal(ss, CSRF_VAR, hex));
+    t = session_get(ss, CSRF_VAR);
 err:
-    return NULL;
+    kc_cleanse(raw, sizeof raw);
+    kc_cleanse(hex, sizeof hex);
+    return t;
 }
 
 /**
@@ -1260,11 +1381,12 @@ int session_csrf_check(session_t *ss, request_t *rq)
 
     nop_return_if ((want = session_get(ss, CSRF_VAR)) == NULL, ~0);
     if ((got = request_get_field_value(rq, "X-CSRF-Token")) == NULL)
-        got = request_get_arg(rq, "csrf_token");
+        got = request_get_postarg(rq, "csrf_token");
     nop_return_if (got == NULL, ~0);
 
     n = strlen(want);
-    nop_return_if (strlen(got) != n || !kc_memeq(want, got, n), ~0);
+    nop_return_if (n != 2 * CSRF_TOKEN_BYTES || strlen(got) != n ||
+            !kc_memeq(want, got, n), ~0);
 
     return 0;
 }
@@ -1296,16 +1418,9 @@ int session_create(session_opt_t *so, request_t *rq, response_t *rs,
         warn_err("bad session type");
     }
 
+    /* An unknown or expired id is forgotten. Draw another only on save. */
     if(ss->id[0] != '\0')
-    {
-        /* an id that names no stored session (one a client chose, say) is
-           not taken on, against session fixation: a new one is drawn when
-           there is something to save */
-        if (session_load(ss) || !session_has_user_vars(ss))
-            session_forget(ss);
-        else if (session_age(ss) > so->max_age || session_too_old(ss))
-            session_expire(ss);
-    } 
+        (void) session_load(ss);
 
     *pss = ss;
 

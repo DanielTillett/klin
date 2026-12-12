@@ -135,6 +135,7 @@ static int cipher_free(codec_t *codec)
     cc = (codec_cipher_t*)codec;
 
     kc_cipher_free(cc->cipher);
+    kc_cleanse(cc->cbuf, cc->cbuf_size);
     U_FREE(cc->cbuf);
     U_FREE(cc);
 

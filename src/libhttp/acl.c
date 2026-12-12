@@ -25,6 +25,7 @@
 #endif
 #include <u/libu.h>
 #include <klin/acl.h>
+#include <klin/auth.h>
 #include <klin/http.h>
 #include <klin/request.h>
 #include <klin/vhost.h>
@@ -34,7 +35,7 @@ typedef struct { unsigned char a[16]; } acl_addr_t;
 
 static int acl_parse_addr(const char *s, size_t len, acl_addr_t *ad)
 {
-    char buf[64];
+    char buf[64], *zone;
     struct in_addr v4;
 
     if(len == 0 || len >= sizeof buf)
@@ -49,6 +50,8 @@ static int acl_parse_addr(const char *s, size_t len, acl_addr_t *ad)
         memcpy(ad->a + 12, &v4, 4);
         return 0;
     }
+    if((zone = strchr(buf, '%')) != NULL)
+        *zone = '\0';
     return inet_pton(AF_INET6, buf, ad->a) == 1 ? 0 : ~0;
 }
 
@@ -99,6 +102,8 @@ static int acl_parse_net(const char *s, size_t len, acl_addr_t *net,
             return ~0;
         memcpy(num, slash + 1, nl);
         num[nl] = '\0';
+        if(strspn(num, "0123456789") != nl)
+            return ~0;
         b = strtoul(num, &end, 10);
         if(*end || b > (v4 ? 32UL : 128UL))
             return ~0;
@@ -228,14 +233,18 @@ static int acl_decide(const vhost_t *vhost, const char *peer,
 int acl_check(http_t *h, request_t *rq)
 {
     vhost_t *vhost;
+    char path[4096];
 
     dbg_return_if (h == NULL || rq == NULL, HTTP_STATUS_FORBIDDEN);
 
     if((vhost = http_get_vhost(h, rq)) == NULL)
+        return HTTP_STATUS_FORBIDDEN;
+    if(!vhost->nacl)
         return 0;
-
-    return acl_decide(vhost, request_get_peer_addr(rq),
-            request_get_filename(rq)) ? HTTP_STATUS_FORBIDDEN : 0;
+    if(auth_request_path(rq, path, sizeof path))
+        return HTTP_STATUS_FORBIDDEN;
+    return acl_decide(vhost, request_get_peer_addr(rq), path) ?
+        HTTP_STATUS_FORBIDDEN : 0;
 }
 
 /**

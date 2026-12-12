@@ -14,6 +14,7 @@
 #include "klin_conf.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -47,8 +48,14 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include "../../src/klind/server_s.h"
-#ifdef SSL_OPENSSL
 #include <klin/auth.h>
+#include <klin/acl.h>
+#ifdef SSL_OPENSSL
+#include <klin/keyproxy.h>
+#include <klin/tlsprv.h>
+#include <openssl/core_names.h>
+#include <openssl/err.h>
+#include <openssl/pem.h>
 #endif
 #ifdef HAVE_LIBZ
 #include <klin/cgzip.h>
@@ -880,9 +887,9 @@ static void test_auth(void)
     CHECK(auth_alg_from_name(NULL) == 0);
 
     /* salted: the same password hashes differently, both verify */
-    CHECK(auth_password_hash("s3cret pw", 1000, stored, sizeof stored) == 0);
-    CHECK(auth_password_hash("s3cret pw", 1000, other, sizeof other) == 0);
-    CHECK(!strncmp(stored, "pbkdf2-sha256$1000$", 19));
+    CHECK(auth_password_hash("s3cret pw", 10000, stored, sizeof stored) == 0);
+    CHECK(auth_password_hash("s3cret pw", 10000, other, sizeof other) == 0);
+    CHECK(!strncmp(stored, "pbkdf2-sha256$10000$", 20));
     CHECK(strcmp(stored, other) != 0);
     CHECK(auth_password_verify("s3cret pw", stored) == 0);
     CHECK(auth_password_verify("s3cret pw", other) == 0);
@@ -898,7 +905,7 @@ static void test_auth(void)
     CHECK(auth_password_verify("s3cret pw", stored) != 0);
 
     /* a hash that does not fit the buffer is an error */
-    CHECK(auth_password_hash("pw", 1000, stored, 20) != 0);
+    CHECK(auth_password_hash("pw", 10000, stored, 20) != 0);
 }
 #endif
 
@@ -2088,6 +2095,11 @@ end:
     test_http_term(&http);
 }
 
+static void test_phase1_pwd(void);
+#ifdef SSL_OPENSSL
+static void test_phase1_ca(void);
+#endif
+
 static void test_embedded_resources(void)
 {
     enum { PAGES = 64 };
@@ -2110,6 +2122,10 @@ static void test_embedded_resources(void)
 
     CHECK(emb_init() == 0);
     CHECK(emb_list(&list) != 0 && list == NULL);
+    test_phase1_pwd();
+#ifdef SSL_OPENSSL
+    test_phase1_ca();
+#endif
     for(i = 0; i < PAGES; i++)
     {
         snprintf(names[i], sizeof(names[i]), "/page%d", i);
@@ -2458,8 +2474,565 @@ static void test_libu_fnmatch(void)
     CHECK(libu_test_fnmatch("dir", "dir/file", FNM_LEADING_DIR) == 0);
 }
 
+/* Phase 1: authentication, sessions, cryptography and TLS. */
+static void test_phase1_access(void)
+{
+    http_t h = { 0 };
+    request_t *rq = NULL;
+    vhost_t vh = { 0 };
+    char path[64];
+
+    if(test_http_init(&h, NULL) || request_create(&h, &rq) ||
+            load_conf("access\n{\nrule\n{\ndeny fe80::/10\n}\n}\n", &vh.config))
+    {
+        CHECK(!"access fixture");
+        goto end;
+    }
+    CHECK(vhost_list_get(h.vhosts, "LocalHOST") == vhost_list_get_n(h.vhosts, 0));
+    CHECK(!acl_load(&vh));
+    CHECK(acl_check_conn(&vh, "[fe80::1%eth0]:122") != 0);
+    CHECK(acl_check_conn(&vh, "[fe80::1%2]:122") != 0);
+    CHECK(acl_check_conn(&vh, "[2001:db8::1]:122") == 0);
+    CHECK(!request_set_filename(rq, "/index.kl1"));
+    CHECK(!request_set_path_info(rq, "/account/edit"));
+    CHECK(!auth_request_path(rq, path, sizeof path) &&
+            !strcmp(path, "/index.kl1/account/edit"));
+    CHECK(auth_request_path(rq, path, 8) != 0);
+    vhost_list_free(h.vhosts);
+    h.vhosts = NULL;
+    CHECK(!vhost_list_create(&h.vhosts));
+    CHECK(auth_check(&h, rq) == HTTP_STATUS_FORBIDDEN);
+    CHECK(acl_check(&h, rq) == HTTP_STATUS_FORBIDDEN);
+end:
+    acl_free(&vh);
+    if(vh.config)
+        u_config_free(vh.config);
+    if(rq)
+        request_free(rq);
+    test_http_term(&h);
+}
+
+static void test_phase1_pwd(void)
+{
+    unsigned char text[] = "fixture:value\n";
+    embfile_t file = {
+        .res = { .filename = "/accounts", .type = ET_FILE },
+        .size = sizeof text - 1, .data = text, .file_size = sizeof text - 1
+    };
+    u_pwd_t *pwd = NULL;
+
+    CHECK(!emb_register(&file.res));
+    CHECK(u_pwd_init_agnostic("/accounts", 1, 0, &pwd) != 0 && !pwd);
+    CHECK(!u_pwd_init_agnostic("/accounts", 0, 0, &pwd));
+    if(pwd)
+    {
+        CHECK(!u_pwd_auth_user(pwd, "fixture", "value"));
+        u_pwd_term(pwd);
+    }
+    CHECK(!emb_unregister(&file.res));
+}
+
+static void test_phase1_limits(void)
+{
+    server_t server = { 0 };
+    session_opt_t so = { 0 };
+    u_config_t *config = NULL;
+    time_t t;
+    int i;
+    static const char *bad[] = { "", "-1", "+1", "0", " 12", "2x", "0x10",
+        "9223372036854775808" };
+
+    for(i = 0; i < (int) (sizeof bad / sizeof *bad); ++i)
+        CHECK(session_prv_parse_time(bad[i], &t) != 0);
+    CHECK(!session_prv_parse_time("0123", &t) && t == 123);
+    if(sizeof(time_t) > 4)
+        CHECK(!session_prv_parse_time("2147483648", &t) && t == 2147483648LL);
+
+    ctx->server = &server;
+    for(i = 0; i < 2; ++i)
+    {
+        if(i)
+            CHECK(!load_conf("memory\n{\nmax_count 0\nlimit 0\n}\n", &config));
+        CHECK(!ppc_create(&server.ppc));
+        CHECK(!session_mem_module_init(config, &so));
+        CHECK(so.max_count == (i ? 0 : 10000));
+        CHECK(so.mem_limit == (i ? 0 : 16 * 1024 * 1024));
+        atoms_free(so.atoms);
+        ppc_free(server.ppc);
+    }
+    ctx->server = NULL;
+    u_config_free(config);
+}
+
+static ssize_t session_test_read_error(io_t *io, char *buf, size_t n)
+{
+    if(io_get_read_count(io))
+        return -1;
+    if(n < 4)
+        return -1;
+    memcpy(buf, "a=b\n", 4);
+    return 4;
+}
+
+static void test_phase1_serialization(void)
+{
+    session_opt_t so = { 0 };
+    session_t ss = { .so = &so, .id = "0123456789abcdef0123456789abcdef" };
+    char *buf = u_malloc(65537);
+    char partial[] = "x=y\na=b", malformed[] = "x=y\na=\0b\n";
+    char stale[] = "KLIN_CIPHER_KEY=invalid\n";
+    io_t *io = NULL;
+    size_t i;
+    static const char *names[] = { "KLIN_SESSION_CREATED", "klin_csrf_token",
+        "KLIN_CIPHER_KEY", "KLONE_CIPHER_KEY", "KL1_CIPHER_KEY" };
+
+    if(!buf || vars_create(&ss.vars))
+    {
+        CHECK(!"serialization fixture");
+        U_FREE(buf);
+        return;
+    }
+    for(i = 0; i < sizeof names / sizeof *names; ++i)
+    {
+        CHECK(session_set(&ss, names[i], "ignored") != 0);
+        var_t *v = NULL;
+        CHECK(!var_create(names[i], "internal", &v) && !vars_add(ss.vars, v));
+        CHECK(session_del(&ss, names[i]) != 0);
+        CHECK(!session_clean(&ss));
+    }
+    CHECK(session_prv_load_from_buf(&ss, partial, sizeof partial - 1) != 0 &&
+            !vars_count(ss.vars));
+    CHECK(session_prv_load_from_buf(&ss, malformed, sizeof malformed - 1) != 0 &&
+            !vars_count(ss.vars));
+    CHECK(session_prv_load_from_buf(&ss, stale, sizeof stale - 1) != 0 &&
+            !vars_count(ss.vars));
+    if(!io_mem_create(buf, 0, 0, &io))
+    {
+        io->read = session_test_read_error;
+        CHECK(session_prv_load_from_io(&ss, io) != 0 && !vars_count(ss.vars));
+        io_free(io);
+    }
+    memset(buf, 'x', 65537);
+    buf[1] = '=';
+    buf[65535] = '\n';
+    CHECK(!session_prv_load_from_buf(&ss, buf, 65536));
+    buf[65535] = 'x';
+    buf[65536] = '\n';
+    CHECK(session_prv_load_from_buf(&ss, buf, 65537) != 0 && !vars_count(ss.vars));
+    for(i = 0; i < 1025; ++i)
+        memcpy(buf + i * 4, "x=y\n", 4);
+    CHECK(!session_prv_load_from_buf(&ss, buf, 4096) && vars_count(ss.vars) == 1024);
+    CHECK(session_prv_load_from_buf(&ss, buf, 4100) != 0 && !vars_count(ss.vars));
+#ifdef HAVE_LIBZ
+    {
+        char *z = NULL;
+        size_t n;
+        so.compress = 1;
+        CHECK(!session_set(&ss, "test", "value"));
+        CHECK(!session_prv_save_to_buf(&ss, &z, &n));
+        if(z)
+        {
+            CHECK(!session_prv_load_from_buf(&ss, z, n));
+            CHECK(session_prv_load_from_buf(&ss, z, n - 1) != 0 && !vars_count(ss.vars));
+            u_free(z);
+        }
+    }
+#endif
+    vars_free(ss.vars);
+    u_free(buf);
+}
+
+static void test_phase1_file_sessions(void)
+{
+    char root[] = "/tmp/klin-session-test-XXXXXX", path[512], line[128];
+    char *previous = getenv("TMPDIR") ? strdup(getenv("TMPDIR")) : NULL;
+    char input[] = "GET / HTTP/1.1\r\nHost: localhost\r\n"
+        "Cookie: klone_sid=0123456789abcdef0123456789abcdef\r\n\r\n";
+    http_t h = { 0 };
+    request_t *rq = NULL;
+    response_t *rs = NULL;
+    io_t *io = NULL;
+    session_opt_t *so = NULL;
+    session_t *ss = NULL;
+    struct stat st;
+    struct timespec future[2] = { { 0, 0 }, { 0, 0 } };
+    int i;
+
+    if(!mkdtemp(root) || setenv("TMPDIR", root, 1))
+    {
+        CHECK(!"temporary session root");
+        free(previous);
+        return;
+    }
+    snprintf(path, sizeof path, "%s/klin-sess-%lu", root, (unsigned long) geteuid());
+    if(test_http_init(&h, NULL) || request_create(&h, &rq) ||
+            response_create(&h, &rs) || io_mem_create(input, sizeof input - 1, 0, &io))
+    {
+        CHECK(!"file session fixture");
+        goto end;
+    }
+    request_bind(rq, io);
+    CHECK(!request_parse_header(rq, NULL, NULL) && !request_parse_data(rq));
+    CHECK(!symlink(root, path));
+    CHECK(session_module_init(h.config, &so) != 0 && !so);
+    CHECK(!unlink(path) && !mkdir(path, 0700) && !chmod(path, 0755));
+    CHECK(session_module_init(h.config, &so) != 0 && !so);
+    CHECK(!rmdir(path));
+    CHECK(!session_module_init(h.config, &so));
+    if(!so)
+        goto end;
+    CHECK(!strcmp(so->path, path) && !lstat(path, &st) &&
+            S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700 && st.st_uid == geteuid());
+    CHECK(!session_file_create(so, rq, rs, &ss));
+    if(!ss)
+        goto end;
+    CHECK(*ss->id && *ss->filename);
+#ifdef SSL_OPENSSL
+    CHECK(!strstr(ss->filename, ss->id));
+#endif
+    CHECK(!mkfifo(ss->filename, 0600));
+    CHECK(ss->load(ss) != 0);
+    CHECK(!unlink(ss->filename));
+    /* A failed rewrite must leave the previous file and no temporary. */
+    {
+        char *long_value = u_zalloc(65538);
+        CHECK(!session_set(ss, "v", "original") && !session_save(ss));
+        if(long_value)
+        {
+            memset(long_value, 'x', 65537);
+            CHECK(!session_set(ss, "v", long_value));
+            CHECK(session_save(ss) != 0);
+            CHECK(!session_load(ss) && session_get(ss, "v") &&
+                    !strcmp(session_get(ss, "v"), "original"));
+            u_free(long_value);
+        }
+        CHECK(!unlink(ss->filename));
+    }
+    so->max_life = 0;
+    for(i = 0; i < 4; ++i)
+    {
+        CHECK(!session_prv_set_id(ss, "0123456789abcdef0123456789abcdef"));
+        snprintf(line, sizeof line, "v=1\nKLIN_SESSION_CREATED=%lld\n",
+                (long long) time(NULL) + (i == 2 ? 3600 : 0));
+        CHECK(!write_file(ss->filename, i == 0 ? "v=1\n" :
+                    i == 1 ? "v=1\nKLIN_SESSION_CREATED=1x\n" : line));
+        if(i == 3)
+        {
+            future[0].tv_sec = future[1].tv_sec = time(NULL) + 3600;
+            CHECK(!utimensat(AT_FDCWD, ss->filename, future, 0));
+        }
+        CHECK(session_load(ss) != 0 && !*ss->id && !vars_count(ss->vars));
+        CHECK(header_count_field(response_get_header(rs), "Set-Cookie") == 2);
+        header_clear(response_get_header(rs));
+    }
+end:
+    if(ss)
+        session_free(ss);
+    session_module_term(so);
+    if(rq)
+        request_free(rq);
+    if(rs)
+        response_free(rs);
+    test_http_term(&h);
+    CHECK(!rmdir(path));
+    CHECK(!rmdir(root));
+    if(previous)
+        setenv("TMPDIR", previous, 1);
+    else
+        unsetenv("TMPDIR");
+    free(previous);
+}
+
+#ifdef SSL_OPENSSL
+static void test_phase1_crypto(void)
+{
+    unsigned char zeros[KC_MD_MAX] = { 0 }, tag[KC_AEAD_TAG], buf[80];
+    size_t huge = (size_t) INT_MAX + 1, n;
+    kc_cipher_t *cipher = NULL;
+    char stored[AUTH_PASSWORD_SZ];
+
+    CHECK(AUTH_PBKDF2_ITERATIONS == 600000);
+    CHECK(!auth_password_hash("fixture", 9999, stored, sizeof stored));
+    CHECK(auth_password_verify("fixture", stored) != 0);
+    CHECK(kc_pbkdf2_sha256("", huge, zeros, 1, 1, buf, 1) != 0);
+    CHECK(kc_pbkdf2_sha256("", 0, zeros, huge, 1, buf, 1) != 0);
+    CHECK(kc_pbkdf2_sha256("", 0, zeros, 1, (unsigned) huge, buf, 1) != 0);
+    CHECK(kc_pbkdf2_sha256("", 0, zeros, 1, 1, buf, huge) != 0);
+    CHECK(kc_random(buf, huge) != 0);
+    CHECK(!kc_cipher_new(KC_AES_256_CBC, 1, zeros, zeros, &cipher));
+    CHECK(kc_cipher_update(cipher, buf, &n, zeros, huge) != 0);
+    kc_cipher_free(cipher);
+    CHECK(!kc_aead_seal(zeros, zeros, "id", 2, NULL, 0, NULL, tag));
+    CHECK(!kc_aead_open(zeros, zeros, "id", 2, NULL, 0, tag, NULL));
+    CHECK(kc_aead_open(zeros, zeros, "no", 2, NULL, 0, tag, NULL) != 0);
+}
+
+static void test_phase1_envelopes(void)
+{
+    session_opt_t *so = NULL, *other = NULL;
+    u_config_t *config = NULL;
+    session_t ss = { .id = "0123456789abcdef0123456789abcdef" };
+    unsigned char zeros[KC_KEY_MAX] = { 0 };
+    char key[CIPHER_KEY_LEN] = { 0 }, out[CIPHER_KEY_LEN];
+    char *a = NULL, *b = NULL;
+    size_t n, m, size;
+    int encrypted;
+
+    if(u_config_create(&config) || session_module_init(config, &so) ||
+            session_module_init(config, &other) || vars_create(&ss.vars))
+    {
+        CHECK(!"default session fixture");
+        goto end;
+    }
+    ss.so = so;
+    CHECK(memcmp(zeros, so->session_key, KC_AEAD_KEY) &&
+            memcmp(zeros, so->cipher_key, KC_AEAD_KEY) &&
+            memcmp(zeros, so->aead_key, KC_AEAD_KEY));
+    CHECK(memcmp(zeros, so->session_iv, CIPHER_IV_LEN) &&
+            memcmp(zeros, so->cipher_iv, CIPHER_IV_LEN));
+    CHECK(memcmp(other->session_key, so->session_key, KC_AEAD_KEY) &&
+            memcmp(other->cipher_key, so->cipher_key, KC_AEAD_KEY) &&
+            memcmp(so->session_key, so->cipher_key, KC_AEAD_KEY));
+
+    /* A zero byte in the binary envelope must not truncate the input. */
+    {
+        static const char data[] = "v=value\n";
+        unsigned char wire[KC_AEAD_NONCE + sizeof data - 1 + KC_AEAD_TAG] = { 0 };
+        so->encrypt = 1;
+        CHECK(!kc_aead_seal(so->cipher_key, wire, ss.id, strlen(ss.id),
+                    data, sizeof data - 1, wire + KC_AEAD_NONCE,
+                    wire + sizeof wire - KC_AEAD_TAG));
+        CHECK(!session_prv_load_from_buf(&ss, (char *) wire, sizeof wire));
+    }
+    for(encrypted = 0; encrypted <= 1; ++encrypted)
+    {
+        so->encrypt = encrypted;
+#ifdef HAVE_LIBZ
+        so->compress = encrypted;
+#endif
+        CHECK(!session_set(&ss, "v", "value"));
+        CHECK(!session_set_cipher_key(&ss, key, sizeof key));
+        key[3]++;
+        CHECK(!session_set_cipher_key(&ss, key, sizeof key));
+        if(session_prv_save_to_buf(&ss, &a, &n) ||
+                session_prv_save_to_buf(&ss, &b, &m))
+        {
+            CHECK(!"serialize a sealed session");
+            goto end;
+        }
+        CHECK(n != m || memcmp(a, b, n));
+        if(!encrypted)
+        {
+            const char *p = u_strnstr(a, SESSION_KEY_VAR "=", n);
+            CHECK(p && (size_t) (a + n - p) >= sizeof SESSION_KEY_VAR +
+                    2 * (KC_AEAD_NONCE + CIPHER_KEY_LEN + KC_AEAD_TAG) + 1);
+        }
+        CHECK(!session_prv_load_from_buf(&ss, a, n));
+        size = sizeof out;
+        CHECK(!session_get_cipher_key(&ss, out, &size) && size == sizeof key &&
+                !memcmp(out, key, size));
+        CHECK(session_get(&ss, "v") && !strcmp(session_get(&ss, "v"), "value"));
+        ss.id[0] = 'f';
+        CHECK(session_prv_load_from_buf(&ss, a, n) != 0 && !vars_count(ss.vars));
+        ss.id[0] = '0';
+        a[n - 2] = a[n - 2] == '0' ? '1' : '0';
+        CHECK(session_prv_load_from_buf(&ss, a, n) != 0 && !vars_count(ss.vars));
+        U_FREE(a);
+        U_FREE(b);
+    }
+end:
+    U_FREE(a);
+    U_FREE(b);
+    if(ss.vars)
+        vars_free(ss.vars);
+    session_module_term(other);
+    session_module_term(so);
+    if(config)
+        u_config_free(config);
+}
+
+static void test_phase1_ca(void)
+{
+    static const char broken[] =
+        "-----BEGIN CERTIFICATE-----\ninvalid\n-----END CERTIFICATE-----\n";
+    embfile_t ca = { .res = { .filename = "/ca.pem", .type = ET_FILE } };
+    EVP_PKEY *key = EVP_PKEY_Q_keygen(NULL, NULL, "RSA", (size_t) 2048);
+    SSL_CTX *c = SSL_CTX_new(TLS_server_method());
+    EVP_PKEY *mismatch = NULL;
+    tls_ctx_args_t args = { .minver = TLS1_3_VERSION };
+    X509 *cert = X509_new();
+    BIO *bio = BIO_new(BIO_s_mem());
+    STACK_OF(X509_NAME) *names;
+    char *data;
+    long n;
+
+    if(!key || !c || !cert || !bio ||
+            !X509_set_pubkey(cert, key) ||
+            !X509_NAME_add_entry_by_txt(X509_get_subject_name(cert), "CN",
+                MBSTRING_ASC, (const unsigned char *) "Test CA", -1, -1, 0) ||
+            !X509_set_issuer_name(cert, X509_get_subject_name(cert)) ||
+            !X509_gmtime_adj(X509_getm_notBefore(cert), 0) ||
+            !X509_gmtime_adj(X509_getm_notAfter(cert), 3600) ||
+            !X509_sign(cert, key, EVP_sha256()) ||
+            !PEM_write_bio_X509(bio, cert) || !PEM_write_bio_X509(bio, cert))
+    {
+        CHECK(!"embedded CA fixture");
+        goto end;
+    }
+    /* A certificate/key mismatch fails after the manager starts. The
+       installer must reap that child before returning the error. */
+    mismatch = EVP_PKEY_Q_keygen(NULL, NULL, "RSA", (size_t) 2048);
+    CHECK(mismatch && SSL_CTX_use_certificate(c, cert) == 1);
+    if(mismatch)
+    {
+        int status;
+        CHECK(tls_keyproxy_use_key(c, mismatch, &args) != 0);
+        CHECK(waitpid(-1, &status, WNOHANG) == -1 && errno == ECHILD);
+        ERR_clear_error();
+    }
+    n = BIO_get_mem_data(bio, &data);
+    ca.data = (unsigned char *) data;
+    ca.file_size = ca.size = (size_t) n;
+    CHECK(!emb_register(&ca.res));
+    ERR_raise(ERR_LIB_PEM, PEM_R_BAD_BASE64_DECODE);
+    names = tls_load_client_CA_file(ca.res.filename);
+    CHECK(names && sk_X509_NAME_num(names) == 1 && !ERR_peek_error());
+    sk_X509_NAME_pop_free(names, X509_NAME_free);
+    ERR_raise(ERR_LIB_PEM, PEM_R_BAD_BASE64_DECODE);
+    CHECK(tls_use_certificate_chain(c, ca.res.filename, 1, NULL) == 1);
+    CHECK(!ERR_peek_error());
+
+    CHECK(BIO_puts(bio, broken) > 0);
+    n = BIO_get_mem_data(bio, &data);
+    ca.data = (unsigned char *) data;
+    ca.file_size = ca.size = (size_t) n;
+    names = tls_load_client_CA_file(ca.res.filename);
+    CHECK(!names && !ERR_peek_error());
+    sk_X509_NAME_pop_free(names, X509_NAME_free);
+    CHECK(tls_use_certificate_chain(c, ca.res.filename, 1, NULL) < 0);
+    ca.file_size = ca.size = 1;
+    names = tls_load_client_CA_file(ca.res.filename);
+    CHECK(!names && !ERR_peek_error());
+    sk_X509_NAME_pop_free(names, X509_NAME_free);
+    CHECK(!emb_unregister(&ca.res));
+end:
+    BIO_free(bio);
+    X509_free(cert);
+    EVP_PKEY_free(mismatch);
+    EVP_PKEY_free(key);
+    SSL_CTX_free(c);
+}
+
+/* Use the real OpenSSL provider on ephemeral keys. No server or test page
+   is needed to exercise the per-backend signing policy. */
+static int phase1_sign(SSL_CTX *c, const char *digest, const char *salt,
+        const char *mgf)
+{
+    EVP_PKEY *key = SSL_CTX_get0_privatekey(c);
+    EVP_PKEY_CTX *pc;
+    OSSL_PARAM params[5], *p = params;
+    unsigned char hash[64] = { 0 }, sig[512];
+    size_t n = sizeof sig;
+    int ok;
+
+    if(!key || !(pc = EVP_PKEY_CTX_new_from_pkey(NULL, key,
+                    "provider=klin-keyproxy")))
+        return 0;
+    *p++ = OSSL_PARAM_construct_utf8_string(OSSL_SIGNATURE_PARAM_DIGEST,
+            KLIN_UNCONST(digest), 0);
+    *p++ = OSSL_PARAM_construct_utf8_string(OSSL_SIGNATURE_PARAM_PAD_MODE,
+            salt ? "pss" : "pkcs1", 0);
+    if(salt)
+        *p++ = OSSL_PARAM_construct_utf8_string(OSSL_SIGNATURE_PARAM_PSS_SALTLEN,
+                KLIN_UNCONST(salt), 0);
+    if(mgf)
+        *p++ = OSSL_PARAM_construct_utf8_string(OSSL_SIGNATURE_PARAM_MGF1_DIGEST,
+                KLIN_UNCONST(mgf), 0);
+    *p = OSSL_PARAM_construct_end();
+    ok = EVP_PKEY_sign_init(pc) == 1 && EVP_PKEY_CTX_set_params(pc, params) == 1 &&
+        EVP_PKEY_sign(pc, sig, &n, hash,
+                EVP_MD_get_size(EVP_get_digestbyname(digest))) == 1;
+    EVP_PKEY_CTX_free(pc);
+    ERR_clear_error();
+    return ok;
+}
+
+static void test_phase1_keyproxy(void)
+{
+    tls_ctx_args_t a = { .minver = TLS1_2_VERSION }, b = { .minver = TLS1_3_VERSION };
+    SSL_CTX *first = SSL_CTX_new(TLS_server_method());
+    SSL_CTX *second = SSL_CTX_new(TLS_server_method());
+    EVP_PKEY *key = EVP_PKEY_Q_keygen(NULL, NULL, "RSA", (size_t) 2048);
+    int status, managers = 0, high = -1, fds[2] = { -1, -1 };
+    pid_t pid;
+    char ch;
+
+    /* EOF proves that neither manager inherited the high descriptor. */
+    if(!pipe(fds))
+    {
+        high = fcntl(fds[1], F_DUPFD, 1200);
+        close(fds[1]);
+    }
+    a.owner = &a;
+    b.owner = &b;
+    CHECK(tls_no_passphrase_cb(NULL, 0, 0, NULL) == -1);
+    if(!first || !second || !key || tls_keyproxy_use_key(first, key, &a) ||
+            tls_keyproxy_use_key(second, key, &b))
+    {
+        CHECK(!"key manager fixture");
+        goto end;
+    }
+    if(high >= 0)
+    {
+        close(high);
+        high = -1;
+        CHECK(!fcntl(fds[0], F_SETFL, O_NONBLOCK) && !read(fds[0], &ch, 1));
+    }
+    CHECK(phase1_sign(first, "SHA256", NULL, NULL));
+    CHECK(!phase1_sign(second, "SHA256", NULL, NULL));
+    CHECK(!phase1_sign(second, "SHA1", "digest", NULL));
+    CHECK(!phase1_sign(second, "SHA224", "digest", NULL));
+    CHECK(!phase1_sign(second, "SHA256", "0", NULL));
+    CHECK(!phase1_sign(second, "SHA256", "auto", NULL));
+    CHECK(!phase1_sign(second, "SHA256", "31", NULL));
+    CHECK(!phase1_sign(second, "SHA256", "digest", "SHA384"));
+    CHECK(phase1_sign(second, "SHA256", "32", "SHA2-256"));
+    CHECK(phase1_sign(second, "SHA384", "digest", NULL));
+    tls_keyproxy_keep(&b);
+    CHECK(!phase1_sign(first, "SHA256", NULL, NULL));
+    CHECK(phase1_sign(second, "SHA256", "digest", NULL));
+    tls_keyproxy_keep(NULL);
+    CHECK(!phase1_sign(second, "SHA256", "digest", NULL));
+end:
+    if(fds[0] >= 0)
+        close(fds[0]);
+    if(high >= 0)
+        close(high);
+    tls_keyproxy_stop();
+    while((pid = waitpid(-1, &status, 0)) > 0)
+    {
+        CHECK(tls_keyproxy_is_manager(pid));
+        CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+        ++managers;
+    }
+    CHECK(managers == 2);
+    SSL_CTX_free(first);
+    SSL_CTX_free(second);
+    EVP_PKEY_free(key);
+}
+#endif
+
 int main(void)
 {
+    test_phase1_access();
+    test_phase1_limits();
+    test_phase1_serialization();
+    test_phase1_file_sessions();
+#ifdef SSL_OPENSSL
+    test_phase1_crypto();
+    test_phase1_envelopes();
+    test_phase1_keyproxy();
+#endif
     test_io_read_codecs();
     test_mime_map();
     test_conntab_fork();

@@ -352,8 +352,12 @@ static const char *auth_next_param(const char *p, char *name, size_t nsz,
         if(*p++ != '"')
             return NULL;
     } else {
-        while(*p && *p != ',' && *p != ' ' && *p != '\t' && v + 1 < bsz)
+        while(*p && *p != ',' && *p != ' ' && *p != '\t')
+        {
+            if(v + 1 >= bsz)
+                return NULL;
             buf[v++] = *p++;
+        }
     }
     buf[v] = '\0';
 
@@ -376,10 +380,14 @@ static u_config_t *auth_digest(http_t *h, request_t *rq, vhost_t *vhost,
     int i, alg;
 
     memset(p, 0, sizeof p);
-    while((cred = auth_next_param(cred, name, sizeof name, val, sizeof val)))
+    while(cred[strspn(cred, " \t,")])
+    {
+        nop_err_if(!(cred = auth_next_param(cred, name, sizeof name, val,
+                        sizeof val)));
         for(i = 0; i < DP_COUNT; ++i)
             if(!strcasecmp(name, names[i]))
                 (void) u_strlcpy(p[i], val, sizeof p[i]);
+    }
 
     /* MD5 when the client names no algorithm (RFC 7616 3.3) */
     alg = p[DP_ALG][0] ? auth_alg_from_name(p[DP_ALG]) : AUTH_ALG_MD5;
@@ -423,20 +431,26 @@ err:
  * client sends the same header with every request */
 static struct { unsigned char key[32]; time_t when; } auth_cache[AUTH_BASIC_CACHE];
 
-static void auth_cache_key(http_t *h, const char *cred, const char *stored,
-        unsigned char key[32])
+static int auth_cache_key(http_t *h, const char *cred, size_t toklen,
+        const char *stored, unsigned char key[32])
 {
+    static const unsigned char zero[32] = { 0 };
     unsigned char mac[KC_MD_MAX];
     char msg[1024];
-    int n = snprintf(msg, sizeof msg, "%s\n%s", cred, stored);
+    int n, rc = ~0;
 
-    if(n < 0 || (size_t) n >= sizeof msg ||
-            kc_hmac(KC_SHA256, h->auth_secret, sizeof h->auth_secret, msg,
-                (size_t) n, mac, NULL))
-        memset(key, 0, 32);     /* never matches a filled slot */
-    else
-        memcpy(key, mac, 32);
+    nop_err_if(toklen >= sizeof msg);
+    n = snprintf(msg, sizeof msg, "%.*s\n%s", (int) toklen, cred, stored);
+    nop_err_if(n < 0 || (size_t) n >= sizeof msg);
+    nop_err_if(kc_hmac(KC_SHA256, h->auth_secret, sizeof h->auth_secret,
+                msg, (size_t) n, mac, NULL));
+    nop_err_if(kc_memeq(mac, zero, sizeof zero));
+    memcpy(key, mac, 32);
+    rc = 0;
+err:
+    kc_cleanse(mac, sizeof mac);
     kc_cleanse(msg, sizeof msg);
+    return rc;
 }
 
 static int auth_cache_hit(const unsigned char key[32])
@@ -465,13 +479,17 @@ static void auth_cache_add(const unsigned char key[32])
 static u_config_t *auth_basic(http_t *h, vhost_t *vhost, const char *cred)
 {
     unsigned char raw[512], key[32];
-    size_t len = sizeof raw - 1;
-    const char *stored;
+    size_t len = sizeof raw - 1, toklen;
+    const char *stored, *tail;
+    int cacheable;
     u_config_t *user;
     char *colon;
 
     cred += strspn(cred, " \t");
-    nop_err_if(klin_b64_decode(cred, strcspn(cred, " \t"), raw, &len));
+    toklen = strcspn(cred, " \t");
+    tail = cred + toklen;
+    nop_err_if(!toklen || tail[strspn(tail, " \t")] != '\0');
+    nop_err_if(klin_b64_decode(cred, toklen, raw, &len));
     raw[len] = '\0';
     nop_err_if(memchr(raw, '\0', len) != NULL);
     nop_err_if((colon = strchr((char *) raw, ':')) == NULL);
@@ -480,17 +498,20 @@ static u_config_t *auth_basic(http_t *h, vhost_t *vhost, const char *cred)
     nop_err_if((user = auth_find_user(vhost, (char *) raw)) == NULL);
     nop_err_if((stored = u_config_get_subkey_value(user, "password")) == NULL);
 
-    auth_cache_key(h, cred, stored, key);
-    if(!auth_cache_hit(key))
+    cacheable = auth_cache_key(h, cred, toklen, stored, key) == 0;
+    if(!cacheable || !auth_cache_hit(key))
     {
         nop_err_if(auth_password_verify(colon + 1, stored));
-        auth_cache_add(key);
+        if(cacheable)
+            auth_cache_add(key);
     }
 
+    kc_cleanse(key, sizeof key);
     kc_cleanse(raw, sizeof raw);
 
     return user;
 err:
+    kc_cleanse(key, sizeof key);
     kc_cleanse(raw, sizeof raw);
     return NULL;
 }
@@ -509,6 +530,13 @@ static int auth_offered(http_t *h, vhost_t *vhost, u_config_t *realm)
     return s;
 }
 
+int auth_request_path(request_t *rq, char *path, size_t size)
+{
+    const char *fn = request_get_filename(rq), *pi = request_get_path_info(rq);
+
+    return fn ? u_snprintf(path, size, "%s%s", fn, pi ? pi : "") : ~0;
+}
+
 /**
  * \brief   Authenticate a request
  *
@@ -522,18 +550,21 @@ static int auth_offered(http_t *h, vhost_t *vhost, u_config_t *realm)
  */
 int auth_check(http_t *h, request_t *rq)
 {
-    const char *path, *cred;
+    char path[4096];
+    const char *cred;
     u_config_t *realm, *user = NULL;
     vhost_t *vhost;
     int offered, stale = 0;
 
     dbg_return_if (h == NULL || rq == NULL, HTTP_STATUS_FORBIDDEN);
 
-    if((vhost = http_get_vhost(h, rq)) == NULL || vhost->auth == NULL)
+    if((vhost = http_get_vhost(h, rq)) == NULL)
+        return HTTP_STATUS_FORBIDDEN;
+    if(!vhost->auth)
         return 0;
-
-    if((path = request_get_filename(rq)) == NULL ||
-            (realm = auth_find_realm(vhost->auth, path)) == NULL)
+    if(auth_request_path(rq, path, sizeof path))
+        return HTTP_STATUS_FORBIDDEN;
+    if((realm = auth_find_realm(vhost->auth, path)) == NULL)
         return 0;
 
     offered = auth_offered(h, vhost, realm);

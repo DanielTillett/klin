@@ -79,7 +79,7 @@ vhost_t* vhost_list_get(vhost_list_t *vs, const char *host)
 
     LIST_FOREACH(item, vs, np)
     {
-        if(strcmp(item->host, host) == 0)
+        if(strcasecmp(item->host, host) == 0)
             return item;  /* found */
     }
 
@@ -114,8 +114,8 @@ int vhost_list_create(vhost_list_t **pvs)
 
     return 0;
 err:
-    if(pvs)
-        u_free(pvs);
+    if(vs)
+        u_free(vs);
     return ~0;
 }
 

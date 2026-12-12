@@ -56,13 +56,14 @@ BIO *bio_from_emb (const char *res_name)
         else if (c < 0) /* read error */
             goto err;
 
-        dbg_err_if (BIO_write(b, buf, c) <= 0);
+        dbg_err_if (BIO_write(b, buf, c) != c);
     }
 
     io_free(tmp);
-
+    OPENSSL_cleanse(buf, sizeof buf);
     return b;
 err:
+    OPENSSL_cleanse(buf, sizeof buf);
     if (tmp) 
         io_free(tmp);
     if (b)  
@@ -120,42 +121,69 @@ BIO* tls_get_file_bio(const char *res_name)
 }
 
 
-/* XXX the original returns the number of certs/crls added */
-int tls_load_verify_locations (SSL_CTX *c, const char *res_name)
+/* A duplicate in a CA bundle is harmless. All other store errors are fatal. */
+static int tls_duplicate_in_store(void)
 {
-    int i;
+    unsigned long e = ERR_peek_last_error();
+
+    if(ERR_GET_LIB(e) != ERR_LIB_X509 ||
+            ERR_GET_REASON(e) != X509_R_CERT_ALREADY_IN_HASH_TABLE)
+        return 0;
+    ERR_clear_error();
+    return 1;
+}
+
+int tls_load_verify_locations(SSL_CTX *c, const tls_ctx_args_t *args)
+{
+    int i, certs = 0, crls = 0, rc = ~0;
     BIO *b = NULL;
+    X509_STORE *store;
     STACK_OF(X509_INFO) *info = NULL;
 
-    dbg_return_if (!c, ~0);
-    dbg_return_if (!res_name, ~0);
-
-    dbg_err_if (!(b = tls_get_file_bio(res_name)));
-    dbg_err_if (!(info = PEM_X509_INFO_read_bio(b, NULL, NULL, NULL)));
-    BIO_free(b);
+    dbg_return_if (!c || !args || !args->ca, ~0);
+    dbg_err_if (!(store = SSL_CTX_get_cert_store(c)));
+    dbg_err_if (!(b = tls_get_file_bio(args->ca)));
+    ERR_clear_error();
+    dbg_err_if (!(info = PEM_X509_INFO_read_bio(b, NULL,
+                    tls_no_passphrase_cb, NULL)));
 
     for (i = 0; i < sk_X509_INFO_num(info); i++)
     {
-        X509_INFO   *tmp = sk_X509_INFO_value(info, i);
+        X509_INFO *tmp = sk_X509_INFO_value(info, i);
 
         if (tmp->x509)
-            X509_STORE_add_cert(SSL_CTX_get_cert_store(c), tmp->x509);
-
+        {
+            ERR_clear_error();
+            dbg_err_if(!X509_STORE_add_cert(store, tmp->x509) &&
+                    !tls_duplicate_in_store());
+            ++certs;
+        }
         if (tmp->crl)
-            X509_STORE_add_crl(SSL_CTX_get_cert_store(c), tmp->crl);
+        {
+            ERR_clear_error();
+            dbg_err_if(!X509_STORE_add_crl(store, tmp->crl) &&
+                    !tls_duplicate_in_store());
+            ++crls;
+        }
     }
-
-    sk_X509_INFO_pop_free(info, X509_INFO_free);
-
-    return 0;
+    dbg_err_if(!certs);
+    if(crls)
+        dbg_err_if(!X509_STORE_set_flags(store, X509_V_FLAG_CRL_CHECK |
+                    args->crlopts));
+    rc = 0;
 err:
-    if (b)
-        BIO_free(b);
-    if (info)
-        sk_X509_INFO_pop_free(info, X509_INFO_free);
+    BIO_free(b);
+    sk_X509_INFO_pop_free(info, X509_INFO_free);
+    return rc;
+}
 
-    return ~0;
-} 
+static int tls_pem_eof(void)
+{
+    unsigned long e = ERR_peek_last_error();
+
+    return ERR_GET_LIB(e) == ERR_LIB_PEM &&
+        ERR_GET_REASON(e) == PEM_R_NO_START_LINE;
+}
 
 static int tls_name_cmp(const X509_NAME *const *a, const X509_NAME *const *b)
 {
@@ -171,49 +199,41 @@ STACK_OF(X509_NAME) *tls_load_client_CA_file (const char *res_name)
     X509_NAME *xn = NULL;
     STACK_OF(X509_NAME) *ret = NULL, *sk = NULL;
 
+    ERR_clear_error();
     dbg_return_if (!res_name, NULL);
-    
+
     dbg_err_if (!(ret = sk_X509_NAME_new_null()));
     dbg_err_if (!(sk = sk_X509_NAME_new(tls_name_cmp)));
     dbg_err_if (!(b = tls_get_file_bio(res_name)));
 
-    for (;;)
+    ERR_clear_error();
+    while ((x = PEM_read_bio_X509(b, NULL, tls_no_passphrase_cb, NULL)))
     {
-        if (!PEM_read_bio_X509(b, &x, NULL, NULL))
-            break;
-
-        dbg_err_if (!(xn = X509_get_subject_name(x)));
-
-        /* check for duplicates */
-        dbg_err_if (!(xn = X509_NAME_dup(xn)));
+        dbg_err_if (!(xn = X509_NAME_dup(X509_get_subject_name(x))));
+        X509_free(x);
+        x = NULL;
         if (sk_X509_NAME_find(sk, xn) >= 0)
             X509_NAME_free(xn);
         else
         {
-            sk_X509_NAME_push(sk, xn);
-            sk_X509_NAME_push(ret, xn);
+            dbg_err_if (!sk_X509_NAME_push(sk, xn));
+            dbg_err_if (!sk_X509_NAME_push(ret, xn));
         }
+        xn = NULL;
     }
-
+    dbg_err_if (!tls_pem_eof() || sk_X509_NAME_num(ret) <= 0);
+    sk_X509_NAME_free(sk);
+    BIO_free(b);
+    ERR_clear_error();
+    return ret;
+err:
+    X509_NAME_free(xn);
+    sk_X509_NAME_pop_free(ret, X509_NAME_free);
     sk_X509_NAME_free(sk);
     BIO_free(b);
     X509_free(x);
-
-    return ret;
-err:
-    if (ret)
-    {
-        sk_X509_NAME_pop_free(ret, X509_NAME_free);
-        ret = NULL;
-    }
-    if (sk)
-        sk_X509_NAME_free(sk);
-    if (b)
-        BIO_free(b);
-    if (x)
-        X509_free(x);
-
-    return ret;
+    ERR_clear_error();
+    return NULL;
 }
 
 /* basically a wrapper for SSL_CTX_use_certificate() */
@@ -257,6 +277,7 @@ int tls_use_crls (SSL_CTX *ctx, tls_ctx_args_t *cargs)
     /* read CRL from the resource (embfs or fs) */
     dbg_err_if ((b = tls_get_file_bio(cargs->crl)) == NULL);
 
+    ERR_clear_error();
     /* get CRLs one by one out of 'cargs->crl' */
     for (count = 0; ; count++)
     {
@@ -264,9 +285,7 @@ int tls_use_crls (SSL_CTX *ctx, tls_ctx_args_t *cargs)
 
         if (crl == NULL)
         {
-            u_long e = ERR_peek_last_error();
-
-            if (ERR_GET_REASON(e) == PEM_R_NO_START_LINE && count > 0)
+            if (tls_pem_eof() && count > 0)
             {
                 ERR_clear_error();
                 break;
@@ -278,14 +297,14 @@ int tls_use_crls (SSL_CTX *ctx, tls_ctx_args_t *cargs)
         }
 
         /* add CRL to the verify ctx */
-        dbg_err_if (!X509_STORE_add_crl(store, crl));
+        dbg_err_if (!X509_STORE_add_crl(store, crl) && !tls_duplicate_in_store());
         X509_CRL_free(crl);
         crl = NULL;
     }
  
     /* say to openssl how we want to check certificate revocation status:
      * every cert in chain or just the client certificate */
-    X509_STORE_set_flags(store, cargs->crlopts);
+    dbg_err_if (!X509_STORE_set_flags(store, cargs->crlopts));
 
     BIO_free(b);
 
@@ -307,32 +326,32 @@ err:
 
 /* wrapper for SSL_CTX_use_PrivateKey(); with 'keymgr' the key goes to a
    key manager process and the context gets a proxy (doc/KEYMGR.md) */
-int tls_use_PrivateKey_file (SSL_CTX *ctx, const char *res_name, int type,
-        int keymgr, int sandbox)
+int tls_use_PrivateKey_file (SSL_CTX *ctx, const tls_ctx_args_t *args)
 {
     int ret = 0;
     BIO *b = NULL;
     EVP_PKEY *pkey = NULL;
     embres_t *er;
+    const char *res_name;
 
-    dbg_return_if (!ctx, 0);
-    dbg_return_if (!res_name, 0);
-    dbg_return_if (type != SSL_FILETYPE_PEM, 0);
+    dbg_return_if (!ctx || !args || !args->key, 0);
+    res_name = args->key;
 
     /* a key file goes to a key manager that reads it itself: klind never
        decodes it, so no copy is left in memory the workers inherit */
-    if (keymgr && emb_lookup(res_name, &er) != 0)
-        return (tls_keyproxy_use_key_file(ctx, res_name, sandbox) == 0);
+    if (args->keymgr && emb_lookup(res_name, &er) != 0)
+        return (tls_keyproxy_use_key_file(ctx, args) == 0);
 
     dbg_goto_if (!(b = tls_get_file_bio(res_name)), end);
-    dbg_goto_if (!(pkey = PEM_read_bio_PrivateKey(b, NULL, NULL, NULL)), end);
-    if (keymgr)
+    dbg_goto_if (!(pkey = PEM_read_bio_PrivateKey(b, NULL,
+                    tls_no_passphrase_cb, NULL)), end);
+    if (args->keymgr)
     {
         /* built into klind, the key is in every process's memory anyway */
         warn("key_manager: %s is embedded in klind, so every process "
                 "holds it; use a key file to keep it out of the "
                 "workers", res_name);
-        ret = (tls_keyproxy_use_key(ctx, pkey, sandbox) == 0);
+        ret = (tls_keyproxy_use_key(ctx, pkey, args) == 0);
     }
     else
         ret = SSL_CTX_use_PrivateKey(ctx, pkey);
@@ -353,7 +372,6 @@ int tls_use_certificate_chain (SSL_CTX *ctx, const char *res_name,
 {
     BIO *b = NULL;
     X509 *x = NULL;
-    unsigned long err;
     int n;
 
     dbg_return_if (!ctx, -1);
@@ -373,6 +391,7 @@ int tls_use_certificate_chain (SSL_CTX *ctx, const char *res_name,
     SSL_CTX_clear_extra_chain_certs(ctx);
 
     /* create new extra chain by loading the certs */
+    ERR_clear_error();
     n = 0;
     while ((x = PEM_read_bio_X509(b, NULL, cb, NULL))) 
     {
@@ -381,15 +400,8 @@ int tls_use_certificate_chain (SSL_CTX *ctx, const char *res_name,
         n++;
     }
 
-    /* Make sure that only the error is just an EOF */
-    if ((err = ERR_peek_error()) > 0) 
-    {
-        dbg_err_if (!(ERR_GET_LIB(err) == ERR_LIB_PEM && 
-                    ERR_GET_REASON(err) == PEM_R_NO_START_LINE));
-
-        while (ERR_get_error() > 0) ;
-    }
-
+    dbg_err_if(!tls_pem_eof());
+    ERR_clear_error();
     BIO_free(b);
 
     return n;

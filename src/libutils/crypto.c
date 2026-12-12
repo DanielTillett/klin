@@ -186,6 +186,8 @@ int kc_pbkdf2_sha256(const char *password, size_t pwlen,
 {
     dbg_return_if (password == NULL || salt == NULL || out == NULL, ~0);
 
+    dbg_return_if (pwlen > INT_MAX || saltlen > INT_MAX ||
+            iterations > INT_MAX || outlen > INT_MAX, ~0);
     return PKCS5_PBKDF2_HMAC(password, (int) pwlen, salt, (int) saltlen,
             (int) iterations, EVP_sha256(), (int) outlen, out) == 1 ? 0 : ~0;
 }
@@ -193,6 +195,7 @@ int kc_pbkdf2_sha256(const char *password, size_t pwlen,
 int kc_random(void *buf, size_t len)
 {
     dbg_return_if (buf == NULL && len, ~0);
+    dbg_return_if (len > INT_MAX, ~0);
     return RAND_bytes(buf, (int) len) == 1 ? 0 : ~0;
 }
 
@@ -245,6 +248,7 @@ int kc_cipher_update(kc_cipher_t *c, unsigned char *out, size_t *outlen,
     int n = 0;
 
     dbg_return_if (c == NULL || out == NULL || outlen == NULL, ~0);
+    dbg_return_if (inlen > INT_MAX || (inlen && in == NULL), ~0);
     if(EVP_CipherUpdate(c->ctx, out, &n, in, (int) inlen) != 1)
         return ~0;
     *outlen = (size_t) n;
@@ -281,6 +285,7 @@ static int kc_aead(int seal, const unsigned char *key,
 {
     EVP_CIPHER *ci = NULL;
     EVP_CIPHER_CTX *ctx = NULL;
+    unsigned char final[EVP_MAX_BLOCK_LENGTH];
     int n, rc = ~0;
 
     dbg_return_if (key == NULL || nonce == NULL || tag == NULL, ~0);
@@ -298,14 +303,14 @@ static int kc_aead(int seal, const unsigned char *key,
         dbg_err_if(EVP_CipherUpdate(ctx, out, &n, in, (int) len) != 1);
     if(seal)
     {
-        dbg_err_if(EVP_CipherFinal_ex(ctx, out + len, &n) != 1);
+        dbg_err_if(EVP_CipherFinal_ex(ctx, final, &n) != 1 || n != 0);
         dbg_err_if(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG,
                     KC_AEAD_TAG, tag) != 1);
     } else {
         dbg_err_if(EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG,
                     KC_AEAD_TAG, tag) != 1);
         /* the tag is checked here: a forgery fails */
-        nop_err_if(EVP_CipherFinal_ex(ctx, out + len, &n) != 1);
+        nop_err_if(EVP_CipherFinal_ex(ctx, final, &n) != 1 || n != 0);
     }
     rc = 0;
 err:

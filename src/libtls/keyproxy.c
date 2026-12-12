@@ -41,6 +41,7 @@
 #include <sys/wait.h>
 #ifdef __linux__
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #endif
 #include <openssl/core.h>
 #include <openssl/core_dispatch.h>
@@ -103,7 +104,14 @@ typedef struct
 } kp_reply_t;
 
 /* the key managers started (one per HTTPS server with a key) */
-static pid_t kp_managers[KP_MAX_MANAGERS];
+typedef struct
+{
+    pid_t pid;
+    int chan;
+    const void *owner;
+} kp_manager_t;
+
+static kp_manager_t kp_managers[KP_MAX_MANAGERS];
 static size_t kp_nmanagers;
 
 /* a datagram socket pair that takes a whole kp_hello_t: macOS caps a UNIX
@@ -134,7 +142,7 @@ static int kp_socketpair(int sv[2])
 
 /* the digests a TLS 1.2 or 1.3 signature uses: the length of digest
    'name', or 0 for any other (or an unknown) digest */
-static size_t kp_tls_digest(const char *name)
+static size_t kp_tls_digest(const char *name, int minver)
 {
     EVP_MD *md;
     size_t len = 0;
@@ -144,7 +152,11 @@ static size_t kp_tls_digest(const char *name)
 
     switch(EVP_MD_get_type(md))
     {
-    case NID_sha1: case NID_sha224: case NID_sha256: case NID_sha384:
+    case NID_sha1: case NID_sha224:
+        if(minver >= TLS1_3_VERSION)
+            break;
+        /* fall through */
+    case NID_sha256: case NID_sha384:
     case NID_sha512:
         len = (size_t) EVP_MD_get_size(md);
         break;
@@ -161,40 +173,45 @@ static size_t kp_tls_digest(const char *name)
    length by name or number and an MGF1 digest TLS uses. A compromised
    worker can still have handshake digests signed (doc/KEYMGR.md), but not
    raw RSA, other paddings, or data of its choosing */
-static int kp_request_allowed(EVP_PKEY *key, const kp_request_t *r)
+static int kp_request_allowed(EVP_PKEY *key, const kp_request_t *r, int minver)
 {
-    if(r->magic != KP_MAGIC || r->tbslen == 0 ||
-            r->tbslen != kp_tls_digest(r->md))
+    char salt[16];
+    int n;
+
+    if(r->magic != KP_MAGIC || !r->tbslen ||
+            r->tbslen != kp_tls_digest(r->md, minver))
         return 0;
 
-    if(!EVP_PKEY_is_a(key, "RSA"))  /* EC: the digest is all */
+    if(!EVP_PKEY_is_a(key, "RSA"))
         return 1;
-    if(r->pad[0] && strcmp(r->pad, "pkcs1") && strcmp(r->pad, "pss"))
+    if(strcmp(r->pad, "pss"))
+        return minver < TLS1_3_VERSION &&
+            (!r->pad[0] || !strcmp(r->pad, "pkcs1")) &&
+            !r->saltlen[0] && !r->mgf1[0];
+
+    n = snprintf(salt, sizeof salt, "%u", (unsigned) r->tbslen);
+    if(n < 0 || n >= (int) sizeof salt ||
+            (strcmp(r->saltlen, "digest") && strcmp(r->saltlen, salt)))
         return 0;
-    if(strcmp(r->pad, "pss"))       /* no PSS settings without PSS */
-        return !r->saltlen[0] && !r->mgf1[0];
-    if(r->saltlen[0] && strcmp(r->saltlen, "digest") &&
-            strcmp(r->saltlen, "auto") && strcmp(r->saltlen, "max") &&
-            strcmp(r->saltlen, "auto-digestmax") &&
-            strspn(r->saltlen, "0123456789") != strlen(r->saltlen))
-        return 0;
-    return !r->mgf1[0] || kp_tls_digest(r->mgf1) != 0;
+    /* The allowed digests have distinct lengths. Compare after resolving
+       OpenSSL aliases such as SHA256 and SHA2-256. */
+    return !r->mgf1[0] || kp_tls_digest(r->mgf1, minver) == r->tbslen;
 }
 
-static void kp_sign(EVP_PKEY *key, const kp_request_t *rq, kp_reply_t *rp)
+static void kp_sign(EVP_PKEY *key, const kp_request_t *rq, kp_reply_t *rp,
+        int minver)
 {
     EVP_PKEY_CTX *pc = NULL;
     OSSL_PARAM params[5], *p = params;
     size_t siglen = sizeof rp->sig;
     kp_request_t r = *rq;
 
-    rp->ok = 0;
-    rp->siglen = 0;
+    memset(rp, 0, sizeof *rp);
 
     /* the strings come from another process: terminate them */
     r.md[sizeof r.md - 1] = r.pad[sizeof r.pad - 1] = '\0';
     r.saltlen[sizeof r.saltlen - 1] = r.mgf1[sizeof r.mgf1 - 1] = '\0';
-    if(!kp_request_allowed(key, &r))
+    if(!kp_request_allowed(key, &r, minver))
         return;
 
     *p++ = OSSL_PARAM_construct_utf8_string(OSSL_SIGNATURE_PARAM_DIGEST,
@@ -221,6 +238,8 @@ static void kp_sign(EVP_PKEY *key, const kp_request_t *rq, kp_reply_t *rp)
         rp->ok = 1;
         rp->siglen = (uint32_t) siglen;
     }
+    if(!rp->ok)
+        OPENSSL_cleanse(rp, sizeof *rp);
     EVP_PKEY_CTX_free(pc);
 }
 
@@ -240,33 +259,52 @@ static void kp_no_dump(void)
 #endif
 }
 
-/* drop root to the server's uid/gid (as klind will) and keep only the
-   control socket; returns its (new) descriptor */
-static int kp_manager_setup(int chan)
+static volatile sig_atomic_t kp_stopping;
+
+static void kp_terminate(int sig)
+{
+    (void) sig;
+    kp_stopping = 1;
+}
+
+static void kp_close_inherited(void)
 {
     struct rlimit rl;
+    int fd;
+
+#if defined(__linux__) && defined(SYS_close_range)
+    if(syscall(SYS_close_range, 3U, ~0U, 0) == 0)
+        return;
+#endif
+    if(getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur > 65536)
+        rl.rlim_cur = 65536;
+    for(fd = 3; fd < (int) rl.rlim_cur; ++fd)
+        (void) close(fd);
+}
+
+/* Keep the channel temporarily on fd 0 so the entire inherited descriptor
+   range can be closed, even when klind started with missing stdio. */
+static int kp_manager_setup(int chan)
+{
+    struct sigaction sa = { 0 };
     int fd, uid = -1, gid = -1;
 
-    /* the control socket must not be 0, 1 or 2 (klind started with them
-       closed), which /dev/null replaces below */
-    if(chan <= 2 && (chan = fcntl(chan, F_DUPFD, 3)) < 0)
+    if(dup2(chan, 0) < 0)
+        _exit(1);
+    kp_close_inherited();
+    if((chan = fcntl(0, F_DUPFD, 3)) < 0)
+        _exit(1);
+    (void) close(0);
+    if((fd = open("/dev/null", O_RDWR)) != 0 ||
+            dup2(fd, 1) < 0 || dup2(fd, 2) < 0)
         _exit(1);
 
-    /* the only descriptor the manager needs is the control socket */
-    if(getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur > 65536)
-        rl.rlim_cur = 1024;
-    for(fd = 0; fd < (int) rl.rlim_cur; ++fd)
-        if(fd != chan)
-            (void) close(fd);
-    if((fd = open("/dev/null", O_RDWR)) == 0)   /* 0, 1, 2 point nowhere */
-    {
-        (void) dup2(fd, 1);
-        (void) dup2(fd, 2);
-    }
-
+    sa.sa_handler = kp_terminate;
+    sigemptyset(&sa.sa_mask);
+    if(sigaction(SIGTERM, &sa, NULL))
+        _exit(1);
     (void) signal(SIGPIPE, SIG_IGN);
     (void) signal(SIGINT, SIG_DFL);
-    (void) signal(SIGTERM, SIG_DFL);
     (void) signal(SIGHUP, SIG_IGN);
     (void) signal(SIGCHLD, SIG_DFL);
     (void) signal(SIGALRM, SIG_IGN);
@@ -277,17 +315,27 @@ static int kp_manager_setup(int chan)
         (void) u_config_get_subkey_value_i(ctx->config, "gid", -1, &gid);
     }
 
-    /* as root with a uid and gid to run as: drop to them, or stop (a key
-       manager must not go on as root when klind would not) */
-    if((getuid() == 0 || geteuid() == 0) && uid > 0 && gid > 0 &&
-            (setgroups(0, NULL) || setgid(gid) || setuid(uid)))
-        _exit(1);
+    if(gid > 0)
+    {
+        gid_t g = (gid_t) gid;
+
+        if(setgroups(1, &g) || setgid(g) || setegid(g) ||
+                getgid() != g || getegid() != g)
+            _exit(1);
+    }
+    if(uid > 0)
+    {
+        uid_t u = (uid_t) uid;
+
+        if(setuid(u) || seteuid(u) || getuid() != u || geteuid() != u)
+            _exit(1);
+    }
     kp_no_dump();
 
     return chan;
 }
 
-static void kp_manager_loop(EVP_PKEY *key, int chan, pid_t parent)
+static void kp_manager_loop(EVP_PKEY *key, int chan, pid_t parent, int minver)
 {
     struct pollfd pfd;
     struct msghdr mh;
@@ -300,16 +348,13 @@ static void kp_manager_loop(EVP_PKEY *key, int chan, pid_t parent)
     size_t nfd, i;
     int rfd, fd;
 
-    for(;;)
+    while(!kp_stopping && getppid() == parent)
     {
-        /* klind is gone: so is the key */
-        if(getppid() != parent)
-            _exit(0);
-
+        memset(&rp, 0, sizeof rp);
         pfd.fd = chan;
         pfd.events = POLLIN;
         pfd.revents = 0;
-        if(poll(&pfd, 1, 1000) <= 0)
+        if(poll(&pfd, 1, 1000) <= 0 || kp_stopping)
             continue;
 
         memset(&mh, 0, sizeof mh);
@@ -350,11 +395,10 @@ static void kp_manager_loop(EVP_PKEY *key, int chan, pid_t parent)
         }
 
         if(n == (ssize_t) sizeof rq && !(mh.msg_flags & MSG_TRUNC))
-            kp_sign(key, &rq, &rp);
-        else
-            memset(&rp, 0, sizeof rp);
+            kp_sign(key, &rq, &rp, minver);
 
         (void) send(rfd, &rp, sizeof rp, MSG_DONTWAIT);
+        OPENSSL_cleanse(&rp, sizeof rp);
         (void) close(rfd);
         OPENSSL_cleanse(&rq, sizeof rq);
     }
@@ -362,7 +406,7 @@ static void kp_manager_loop(EVP_PKEY *key, int chan, pid_t parent)
 
 /* sign once before the sandbox closes in: OpenSSL fetches and sets up
    what signing needs on first use */
-static void kp_warm_up(EVP_PKEY *key)
+static void kp_warm_up(EVP_PKEY *key, int minver)
 {
     kp_request_t rq;
     kp_reply_t rp;
@@ -371,66 +415,20 @@ static void kp_warm_up(EVP_PKEY *key)
     rq.magic = KP_MAGIC;
     rq.tbslen = 32;
     strcpy(rq.md, "SHA256");
-    kp_sign(key, &rq, &rp);
+    if(EVP_PKEY_is_a(key, "RSA"))
+    {
+        strcpy(rq.pad, "pss");
+        strcpy(rq.saltlen, "digest");
+    }
+    kp_sign(key, &rq, &rp, minver);
     OPENSSL_cleanse(&rp, sizeof rp);
 }
 
-/* start a key manager holding 'key'; *pchan: the control socket */
-static int kp_manager_start(EVP_PKEY *key, int sandbox, int *pchan)
+static void kp_abort(pid_t pid)
 {
-    int sv[2] = { -1, -1 };
-    pid_t pid = -1, parent = getpid();
-    struct pollfd pfd;
-    kp_hello_t hello;
-
-    dbg_err_if(kp_nmanagers == KP_MAX_MANAGERS);
-    dbg_err_sif(kp_socketpair(sv));
-
-    dbg_err_sif((pid = fork()) < 0);
-    if(pid == 0)
-    {   /* the key manager: get ready, say so, never return */
-        kp_no_dump();
-        tls_tickets_keep(NULL);     /* no session ticket secrets */
-        sv[1] = kp_manager_setup(sv[1]);
-        kp_warm_up(key);
-        if(sandbox && sandbox_keymgr())
-            _exit(1);
-        memset(&hello, 0, sizeof hello);
-        hello.ok = 1;
-        if(send(sv[1], &hello, sizeof hello, 0) != (ssize_t) sizeof hello)
-            _exit(1);                                   /* ready, or not */
-        kp_manager_loop(key, sv[1], parent);
-        _exit(0);
-    }
-
-    close(sv[1]);
-    sv[1] = -1;
-
-    /* ready (set up and sandboxed), or not kept */
-    pfd.fd = sv[0];
-    pfd.events = POLLIN;
-    warn_err_ifm(poll(&pfd, 1, KP_START_TIMEOUT) != 1 ||
-            recv(sv[0], &hello, sizeof hello, 0) != (ssize_t) sizeof hello ||
-            !hello.ok, "key_manager: it did not start");
-
-    /* the workers' end must not leak into exec'd CGIs */
-    (void) fcntl(sv[0], F_SETFD, FD_CLOEXEC);
-    kp_managers[kp_nmanagers++] = pid;
-    sandbox_protect(pid);   /* no worker may signal it */
-    *pchan = sv[0];
-
-    return 0;
-err:
-    if(pid > 0)
-    {
-        (void) kill(pid, SIGKILL);
-        (void) waitpid(pid, NULL, 0);
-    }
-    if(sv[0] >= 0)
-        close(sv[0]);
-    if(sv[1] >= 0)
-        close(sv[1]);
-    return ~0;
+    (void) kill(pid, SIGKILL);
+    while(waitpid(pid, NULL, 0) < 0 && errno == EINTR)
+        ;
 }
 
 /* the type of 'key' the key manager can sign with, NULL if none */
@@ -443,15 +441,13 @@ static const char *kp_key_type(EVP_PKEY *key)
     return NULL;
 }
 
-/* start a key manager that reads the key in 'path' itself; *pchan: the
-   control socket, *hello: the key's type and public key */
-static int kp_manager_start_file(const char *path, int sandbox, int *pchan,
-        kp_hello_t *hello)
+/* Only the manager decodes a file key. An embedded key is inherited. */
+static int kp_manager_start(EVP_PKEY *key, const tls_ctx_args_t *args,
+        kp_hello_t *hello, kp_manager_t **manager)
 {
     int sv[2] = { -1, -1 };
     pid_t pid = -1, parent = getpid();
     struct pollfd pfd;
-    EVP_PKEY *key = NULL;
     unsigned char *p;
     const char *type;
     BIO *b;
@@ -468,9 +464,9 @@ static int kp_manager_start_file(const char *path, int sandbox, int *pchan,
         tls_tickets_keep(NULL);     /* no session ticket secrets */
         close(sv[0]);
         memset(hello, 0, sizeof *hello);
-        if((b = tls_get_file_bio(path)) != NULL)
+        if(!key && (b = tls_get_file_bio(args->key)) != NULL)
         {
-            key = PEM_read_bio_PrivateKey(b, NULL, NULL, NULL);
+            key = PEM_read_bio_PrivateKey(b, NULL, tls_no_passphrase_cb, NULL);
             BIO_free(b);    /* secure memory: wiped */
         }
         if(key && (type = kp_key_type(key)) != NULL &&
@@ -479,20 +475,25 @@ static int kp_manager_start_file(const char *path, int sandbox, int *pchan,
             p = hello->der;
             hello->len = (uint32_t) i2d_PUBKEY(key, &p);
             (void) u_strlcpy(hello->type, type, sizeof hello->type);
-            hello->ok = 1;
+            hello->ok = hello->len == (uint32_t) len;
         }
         if(!hello->ok)
         {
+            EVP_PKEY_free(key);
             (void) send(sv[1], hello, sizeof *hello, 0);
             _exit(1);
         }
         sv[1] = kp_manager_setup(sv[1]);
-        kp_warm_up(key);
-        if(sandbox && sandbox_keymgr())
+        kp_warm_up(key, args->minver);
+        if((args->sandbox && sandbox_keymgr()) ||
+                send(sv[1], hello, sizeof *hello, 0) != (ssize_t) sizeof *hello)
+        {
+            EVP_PKEY_free(key);
             _exit(1);
-        if(send(sv[1], hello, sizeof *hello, 0) != (ssize_t) sizeof *hello)
-            _exit(1);                                   /* ready, or not */
-        kp_manager_loop(key, sv[1], parent);
+        }
+        kp_manager_loop(key, sv[1], parent, args->minver);
+        EVP_PKEY_free(key);
+        close(sv[1]);
         _exit(0);
     }
 
@@ -504,22 +505,17 @@ static int kp_manager_start_file(const char *path, int sandbox, int *pchan,
     warn_err_ifm(poll(&pfd, 1, KP_START_TIMEOUT) != 1 ||
             recv(sv[0], hello, sizeof *hello, 0) != (ssize_t) sizeof *hello ||
             !hello->ok || hello->len == 0 || hello->len > KP_PUB_MAX,
-            "key_manager: cannot load a private key from %s", path);
-    kp_managers[kp_nmanagers++] = pid;
-    sandbox_protect(pid);   /* no worker may signal it */
-
-    /* the workers' end must not leak into exec'd CGIs */
-    (void) fcntl(sv[0], F_SETFD, FD_CLOEXEC);
-    *pchan = sv[0];
-
+            "key_manager: cannot load a private key from %s",
+            key ? "embedded resource" : args->key);
+    dbg_err_sif(fcntl(sv[0], F_SETFD, FD_CLOEXEC));
+    *manager = &kp_managers[kp_nmanagers++];
+    (*manager)->pid = pid;
+    (*manager)->chan = sv[0];
+    (*manager)->owner = args->owner;
     return 0;
 err:
     if(pid > 0)
-    {   /* a key manager that is not ready (stuck reading the key, or gone)
-           is not kept */
-        (void) kill(pid, SIGKILL);
-        (void) waitpid(pid, NULL, 0);
-    }
+        kp_abort(pid);
     if(sv[0] >= 0)
         close(sv[0]);
     if(sv[1] >= 0)
@@ -590,7 +586,7 @@ err:
 typedef struct
 {
     EVP_PKEY *pub;          /* the public key (default provider)        */
-    int chan;               /* control socket of the key manager        */
+    kp_manager_t *manager;  /* shared slot, invalidated by keep/stop   */
 } kp_key_t;
 
 static void *kp_key_new(void *provctx)
@@ -598,8 +594,6 @@ static void *kp_key_new(void *provctx)
     kp_key_t *k = OPENSSL_zalloc(sizeof *k);
 
     (void) provctx;
-    if(k)
-        k->chan = -1;
     return k;
 }
 
@@ -607,6 +601,8 @@ static void kp_key_free(void *keydata)
 {
     kp_key_t *k = keydata;
 
+    /* The shared manager slot owns the channel. keep/stop close it
+       exactly once, even if OpenSSL still holds a proxy key. */
     if(k)
     {
         EVP_PKEY_free(k->pub);
@@ -636,7 +632,8 @@ static int kp_key_import(void *keydata, int selection, const OSSL_PARAM params[]
     kp_key_t *k = keydata;
     const OSSL_PARAM *p;
     const unsigned char *der;
-    size_t len;
+    size_t len, i;
+    int chan;
 
     (void) selection;
     if(k == NULL)
@@ -648,9 +645,17 @@ static int kp_key_import(void *keydata, int selection, const OSSL_PARAM params[]
     if((k->pub = d2i_PUBKEY_ex(NULL, &der, (long) len, NULL,
                     "provider=default")) == NULL)
         return 0;
-    if((p = OSSL_PARAM_locate_const(params, KP_PARAM_CHAN)) != NULL &&
-            !OSSL_PARAM_get_int(p, &k->chan))
-        return 0;
+    k->manager = NULL;
+    if((p = OSSL_PARAM_locate_const(params, KP_PARAM_CHAN)) != NULL)
+    {
+        if(!OSSL_PARAM_get_int(p, &chan) || chan < 0)
+            return 0;
+        for(i = 0; i < kp_nmanagers; ++i)
+            if(kp_managers[i].chan == chan)
+                k->manager = &kp_managers[i];
+        if(!k->manager)
+            return 0;
+    }
     return 1;
 }
 
@@ -824,7 +829,7 @@ static int kp_param_str(const OSSL_PARAM *p, char *buf, size_t size,
         const char *const *names, int first, int count)
 {
     const char *s;
-    int v;
+    int v, n;
 
     if(p->data_type == OSSL_PARAM_UTF8_STRING)
     {
@@ -836,8 +841,10 @@ static int kp_param_str(const OSSL_PARAM *p, char *buf, size_t size,
     if(!OSSL_PARAM_get_int(p, &v))
         return 0;
     if(names && v >= first && v < first + count && names[v - first] != NULL)
-        return snprintf(buf, size, "%s", names[v - first]) < (int) size;
-    return snprintf(buf, size, "%d", v) < (int) size;
+        n = snprintf(buf, size, "%s", names[v - first]);
+    else
+        n = snprintf(buf, size, "%d", v);
+    return n >= 0 && n < (int) size;
 }
 
 static int kp_sig_set_params(void *vctx, const OSSL_PARAM params[])
@@ -930,7 +937,8 @@ static int kp_sig_sign(void *vctx, unsigned char *sig, size_t *siglen,
         *siglen = (size_t) size;
         return 1;
     }
-    if(tbslen == 0 || tbslen > KP_TBS_MAX || s->key->chan < 0)
+    if(tbslen == 0 || tbslen > KP_TBS_MAX || !s->key->manager ||
+            s->key->manager->chan < 0)
         return 0;
 
     memset(&rq, 0, sizeof rq);
@@ -942,7 +950,7 @@ static int kp_sig_sign(void *vctx, unsigned char *sig, size_t *siglen,
     memcpy(rq.saltlen, s->saltlen, sizeof rq.saltlen);
     memcpy(rq.mgf1, s->mgf1, sizeof rq.mgf1);
 
-    if(kp_request(s->key->chan, &rq, &rp) || rp.siglen > sigsize ||
+    if(kp_request(s->key->manager->chan, &rq, &rp) || rp.siglen > sigsize ||
             rp.siglen > sizeof rp.sig)
         return 0;
     memcpy(sig, rp.sig, rp.siglen);
@@ -1104,16 +1112,6 @@ err:
  * public functions
  * ---------------------------------------------------------------------- */
 
-/**
- * \brief   Give the private key of an SSL context to a key manager
- *
- * Start a key manager process holding \p key and set, as the context's
- * private key, a proxy key that signs through it. The caller frees \p key
- * (its memory is wiped) before any worker is forked.
- *
- * \return \c 0 if successful, \c ~0 on error (e.g. a key that is neither
- *         RSA nor EC)
- */
 /* give the context a proxy for the key a key manager holds */
 static int kp_use_proxy(SSL_CTX *c, const char *type, const unsigned char *der,
         size_t len, int chan)
@@ -1141,52 +1139,53 @@ err:
     return ~0;
 }
 
-/**
- * \brief   Use the private key in file \p path through a key manager, which
- *          reads it itself: klind never decodes it
- */
-int tls_keyproxy_use_key_file(SSL_CTX *c, const char *path, int sandbox)
+static int kp_install(SSL_CTX *c, EVP_PKEY *key, const tls_ctx_args_t *args)
 {
     kp_hello_t hello;
-    int chan = -1;
+    kp_manager_t *manager = NULL;
 
-    dbg_return_if (c == NULL || path == NULL, ~0);
-
+    dbg_return_if (!c || !args || (!key && !args->key), ~0);
     dbg_err_if(kp_provider_load());
-    dbg_err_if(kp_manager_start_file(path, sandbox, &chan, &hello));
-    dbg_err_if(kp_use_proxy(c, hello.type, hello.der, hello.len, chan));
-
+    dbg_err_if(kp_manager_start(key, args, &hello, &manager));
+    dbg_err_if(kp_use_proxy(c, hello.type, hello.der, hello.len, manager->chan));
+    sandbox_protect(manager->pid);
     return 0;
 err:
+    if(manager)
+    {
+        close(manager->chan);
+        manager->chan = -1;
+        kp_abort(manager->pid);
+        --kp_nmanagers;
+    }
     return ~0;
 }
 
-/**
- * \brief   Use \p key (already in klind's memory: an embedded key) through
- *          a key manager
- */
-int tls_keyproxy_use_key(SSL_CTX *c, EVP_PKEY *key, int sandbox)
+int tls_keyproxy_use_key_file(SSL_CTX *c, const tls_ctx_args_t *args)
 {
-    unsigned char *der = NULL;
-    const char *type;
-    int len, chan = -1;
+    return kp_install(c, NULL, args);
+}
 
-    dbg_return_if (c == NULL || key == NULL, ~0);
+int tls_keyproxy_use_key(SSL_CTX *c, EVP_PKEY *key, const tls_ctx_args_t *args)
+{
+    dbg_return_if(!key || !kp_key_type(key), ~0);
+    return kp_install(c, key, args);
+}
 
-    if((type = kp_key_type(key)) == NULL)
-        warn_err("key_manager: only RSA and EC keys are supported (set "
-                "key_manager no for this key)");
+void tls_keyproxy_keep(const void *owner)
+{
+    size_t i;
 
-    dbg_err_if(kp_provider_load());
-    dbg_err_if((len = i2d_PUBKEY(key, &der)) <= 0);
-    dbg_err_if(kp_manager_start(key, sandbox, &chan));
-    dbg_err_if(kp_use_proxy(c, type, der, (size_t) len, chan));
+    for(i = 0; i < kp_nmanagers; ++i)
+    {
+        kp_manager_t *m = &kp_managers[i];
 
-    OPENSSL_free(der);
-    return 0;
-err:
-    OPENSSL_free(der);
-    return ~0;
+        if(m->chan >= 0 && (!owner || m->owner != owner))
+        {
+            close(m->chan);
+            m->chan = -1;
+        }
+    }
 }
 
 /**
@@ -1198,7 +1197,7 @@ int tls_keyproxy_is_manager(pid_t pid)
     size_t i;
 
     for(i = 0; i < kp_nmanagers; ++i)
-        if(kp_managers[i] == pid)
+        if(kp_managers[i].pid == pid)
             return 1;
     return 0;
 }
@@ -1210,8 +1209,9 @@ void tls_keyproxy_stop(void)
 {
     size_t i;
 
+    tls_keyproxy_keep(NULL);
     for(i = 0; i < kp_nmanagers; ++i)
-        (void) kill(kp_managers[i], SIGTERM);
+        (void) kill(kp_managers[i].pid, SIGTERM);
 }
 
 #else   /* OS_WIN */
@@ -1220,16 +1220,21 @@ void tls_keyproxy_stop(void)
 #include <klin/keyproxy.h>
 #include <klin/tlsprv.h>
 
-int tls_keyproxy_use_key(SSL_CTX *c, EVP_PKEY *key, int sandbox)
+int tls_keyproxy_use_key(SSL_CTX *c, EVP_PKEY *key, const tls_ctx_args_t *args)
 {
-    u_unused_args(c, key, sandbox);
+    u_unused_args(c, key, args);
     warn("key_manager is not supported on this platform");
     return ~0;
 }
 
-int tls_keyproxy_use_key_file(SSL_CTX *c, const char *path, int sandbox)
+void tls_keyproxy_keep(const void *owner)
 {
-    u_unused_args(c, path, sandbox);
+    u_unused_args(owner);
+}
+
+int tls_keyproxy_use_key_file(SSL_CTX *c, const tls_ctx_args_t *args)
+{
+    u_unused_args(c, args);
     warn("key_manager is not supported on this platform");
     return ~0;
 }
