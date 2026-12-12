@@ -10,6 +10,7 @@
 #include "klin_conf.h"
 #include <sys/types.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <u/libu.h>
 #include <klin/var.h>
 #include <klin/utils.h>
@@ -284,23 +285,20 @@ int var_set_value(var_t *v, const char *value)
  */
 int var_set_bin_value(var_t *v, const unsigned char *data, size_t size)
 {
+    char *copy = NULL;
+
     dbg_err_if (v == NULL);
-    dbg_err_if (data == NULL);
-    
-    U_FREE(v->data);
+    dbg_err_if (data == NULL || size == SIZE_MAX);
 
-    if(data && size)
+    if(size)
     {
-        v->size = size;
-        v->data = u_malloc(size+1);
-        dbg_err_if(v->data == NULL);
-
-        memcpy(v->data, data, size);
-        v->data[size] = 0; /* zero-term v->data so it can be used as a string */
-    } else {
-        v->size = 0;
-        v->data = NULL;
+        dbg_err_if((copy = u_malloc(size + 1)) == NULL);
+        memcpy(copy, data, size);
+        copy[size] = 0;
     }
+    U_FREE(v->data);
+    v->data = copy;
+    v->size = size;
 
     if(v->svalue)
         dbg_err_if(u_string_set(v->svalue, v->data, v->size));

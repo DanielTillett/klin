@@ -30,7 +30,9 @@
 #include <klin/utils.h>
 
 enum {
-    WS_IO_TIMEOUT = 30,             /* s to read or write one frame        */
+    WS_IO_TIMEOUT = 30,             /* s to read a message or write a frame */
+    WS_MAX_FRAGMENTS = 512,
+    WS_MAX_CTL_FRAMES = 16,
     WS_MAX_MESSAGE = 1024 * 1024,   /* default largest message received    */
     WS_CLOSE_WAIT = 2000,           /* ms to wait for the close reply      */
 
@@ -40,7 +42,7 @@ enum {
 
     /* close codes */
     WS_CLOSE_NORMAL = 1000, WS_CLOSE_PROTOCOL = 1002, WS_CLOSE_DATA = 1007,
-    WS_CLOSE_TOO_BIG = 1009, WS_CLOSE_ERROR = 1011
+    WS_CLOSE_POLICY = 1008, WS_CLOSE_TOO_BIG = 1009, WS_CLOSE_ERROR = 1011
 };
 
 static const char WS_GUID[] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -52,6 +54,8 @@ struct ws_s
     char *msg;              /* the message being received or delivered    */
     size_t len, cap;
     int msg_type;           /* its type, 0 when none is in progress       */
+    unsigned fragments;
+    talarm_t *assembly;     /* first frame's deadline, through FIN       */
     size_t max;             /* largest message accepted                   */
     int close_sent;         /* our close frame has been sent              */
     int ended;              /* the connection is over (closed or failed)  */
@@ -182,14 +186,15 @@ err:
 static int ws_same_origin(request_t *rq)
 {
     const char *origin = request_get_field_value(rq, "Origin"),
-          *host = request_get_field_value(rq, "Host"), *p;
+          *host = request_get_field_value(rq, "Host"), *scheme;
 
+    if(header_count_field(request_get_header(rq), "Origin") > 1)
+        return 0;
     if(origin == NULL)
         return 1;   /* not a browser: no cross-site page to worry about */
-    if(host == NULL || (p = strstr(origin, "://")) == NULL)
-        return 0;
-
-    return !strcasecmp(p + 3, host);
+    scheme = io_is_secure(request_io(rq)) ? "https://" : "http://";
+    return host && !strncasecmp(origin, scheme, strlen(scheme)) &&
+        !strcasecmp(origin + strlen(scheme), host);
 }
 
 /* the first of the server's protocols the client offers, or NULL */
@@ -360,12 +365,12 @@ int ws_wait(ws_t *ws, int fd, int ms)
 
     for(;;)
     {
+        t = timerm_run();
         if(ws->ended)
             return WS_CLOSED;
         if(ws_buffered(ws))
             return WS_MESSAGE;
 
-        t = timerm_run();
         if((cfd = io_get_fd(ws->io)) < 0)
             return WS_CLOSED;
 
@@ -429,10 +434,26 @@ err:
     return ~0;
 }
 
+static int ws_read_timeout(talarm_t *al, void *arg)
+{
+    ws_t *ws = arg;
+    ws->ended = 1;
+    return ws_cb_timeout(al, ws->io);
+}
+
+static void ws_end_read(ws_t *ws)
+{
+    if(ws->assembly)
+    {
+        timerm_del(ws->assembly);
+        ws->assembly = NULL;
+    }
+}
+
 /* read one frame and act on it: return 0 when a whole data message is in
  * ws->msg, WS_AGAIN after a control frame or a part of a message,
  * WS_CLOSED when the connection ends */
-static int ws_read_frame(ws_t *ws)
+static int ws_read_frame(ws_t *ws, unsigned *controls)
 {
     unsigned char h[2], ext[8], mask[4];
     unsigned long long plen;
@@ -440,10 +461,13 @@ static int ws_read_frame(ws_t *ws)
     char *dst;
     size_t i, n;
     int op, fin, code, rc = WS_AGAIN;
-    talarm_t *al = NULL;
-
-    /* a frame must arrive whole within WS_IO_TIMEOUT */
-    dbg_err_if(timerm_add(WS_IO_TIMEOUT, ws_cb_timeout, ws->io, &al));
+    /* The first read starts the deadline. Neither a continuation nor a
+       control frame interleaved with a message may extend it. */
+    if(!ws->assembly)
+        dbg_err_if(timerm_add(WS_IO_TIMEOUT, ws_read_timeout, ws, &ws->assembly));
+    else
+        (void) timerm_run();
+    nop_err_if(ws->ended);
 
     nop_err_if(ws_read(ws, h, 2));
     fin = h[0] & 0x80;
@@ -461,22 +485,31 @@ static int ws_read_frame(ws_t *ws)
     if(code)
         goto fail;
 
+    code = WS_CLOSE_PROTOCOL;
     if(plen == 126)
     {
         nop_err_if(ws_read(ws, ext, 2));
         plen = ((unsigned long long) ext[0] << 8) | ext[1];
+        if(plen < 126)
+            goto fail;
     } else if(plen == 127) {
         nop_err_if(ws_read(ws, ext, 8));
+        if(ext[0] & 0x80)
+            goto fail;
         for(plen = 0, i = 0; i < 8; ++i)
             plen = (plen << 8) | ext[i];
+        if(plen < 65536)
+            goto fail;
     }
     nop_err_if(ws_read(ws, mask, 4));
 
     if(op >= WS_OP_CLOSE)
     {   /* control frames: short, whole, between the parts of a message */
-        if(!fin || plen > sizeof ctl)
+        if(!fin || plen > sizeof ctl || (op == WS_OP_CLOSE && plen == 1))
+            goto fail;
+        if(++(*controls) > WS_MAX_CTL_FRAMES)
         {
-            code = WS_CLOSE_PROTOCOL;
+            code = WS_CLOSE_POLICY;
             goto fail;
         }
         nop_err_if(ws_read(ws, ctl, (size_t) plen));
@@ -489,16 +522,29 @@ static int ws_read_frame(ws_t *ws)
         {   /* answer with the client's code (1000 if it gave none) */
             code = plen >= 2 ? ((unsigned char) ctl[0] << 8) |
                 (unsigned char) ctl[1] : WS_CLOSE_NORMAL;
-            (void) ws_send_close(ws, code == 1005 ? WS_CLOSE_NORMAL : code,
-                    NULL);
+            if(!((code >= 1000 && code <= 1003) ||
+                    (code >= 1007 && code <= 1011) ||
+                    (code >= 3000 && code <= 4999)))
+            {
+                code = WS_CLOSE_PROTOCOL;
+                goto fail;
+            }
+            if(plen > 2 && !ws_utf8_ok((unsigned char *)ctl + 2, plen - 2))
+            {
+                code = WS_CLOSE_DATA;
+                goto fail;
+            }
+            (void) ws_send_close(ws, code, NULL);
             ws->ended = 1;
             rc = WS_CLOSED;
         }
-        timerm_del(al);
+        if(!ws->msg_type || ws->ended)
+            ws_end_read(ws);
         return rc;
     }
 
     /* a data frame: a new message, or the next part of the current one */
+    *controls = 0;
     if((op == WS_OP_CONT) != (ws->msg_type != 0))
     {
         code = WS_CLOSE_PROTOCOL;
@@ -508,8 +554,10 @@ static int ws_read_frame(ws_t *ws)
     {
         ws->msg_type = op;
         ws->len = 0;
+        ws->fragments = 0;
     }
-    if(plen > ws->max || ws->len + plen > ws->max)
+    if(++ws->fragments > WS_MAX_FRAGMENTS || ws->len > ws->max ||
+            plen > ws->max - ws->len)
     {
         code = WS_CLOSE_TOO_BIG;
         goto fail;
@@ -522,12 +570,11 @@ static int ws_read_frame(ws_t *ws)
     for(i = 0; i < n; ++i)
         dst[i] ^= mask[i % 4];
     ws->len += n;
-    timerm_del(al);
-    al = NULL;
 
     if(!fin)
         return WS_AGAIN;
 
+    ws_end_read(ws);
     ws->msg[ws->len] = '\0';
     if(ws->msg_type == WS_OP_TEXT &&
             !ws_utf8_ok((unsigned char *) ws->msg, ws->len))
@@ -539,14 +586,12 @@ static int ws_read_frame(ws_t *ws)
     return 0;
 
 fail:
-    if(al)
-        timerm_del(al);
+    ws_end_read(ws);
     (void) ws_send_close(ws, code, NULL);
     ws->ended = 1;
     return WS_CLOSED;
 err:
-    if(al)
-        timerm_del(al);
+    ws_end_read(ws);
     ws->ended = 1;
     return WS_CLOSED;
 }
@@ -568,6 +613,7 @@ err:
 int ws_recv(ws_t *ws, int *type, const char **pdata, size_t *plen)
 {
     int rc;
+    unsigned controls = 0;
 
     dbg_return_if (ws == NULL || type == NULL || pdata == NULL ||
             plen == NULL, WS_CLOSED);
@@ -576,7 +622,7 @@ int ws_recv(ws_t *ws, int *type, const char **pdata, size_t *plen)
         return WS_CLOSED;
 
     do {
-        if((rc = ws_read_frame(ws)) == 0)
+        if((rc = ws_read_frame(ws, &controls)) == 0)
         {
             *type = ws->msg_type == WS_OP_TEXT ? WS_TEXT : WS_BINARY;
             *pdata = ws->msg;
@@ -681,6 +727,7 @@ void ws_free(ws_t *ws)
     if(ws == NULL)
         return;
 
+    ws_end_read(ws);
     U_FREE(ws->msg);
     u_free(ws);
 }

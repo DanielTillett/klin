@@ -8,6 +8,7 @@
  */
 
 #include "klin_conf.h"
+#include <limits.h>
 #include <u/libu.h>
 #include <klin/codec.h>
 #include <klin/cgzip.h>
@@ -16,11 +17,14 @@
 #define ZLIB_CONST  /* const next_in */
 #include <zlib.h>
 
+enum { GZIP_MAX_INFLATE = 64 * 1024 * 1024 };
+
 struct codec_gzip_s
 {
     codec_t codec;              /* parent structure block           */
     int action;                 /* GZIP_COMPRESS or GZIP_UNCOMPRESS */
     int err;                    /* last error code                  */
+    size_t remaining;           /* decompressed bytes still allowed */
     z_stream zstr;              /* zlib internal structure          */
     int (*op)(z_streamp, int);  /* inflate or deflate               */
     int (*opEnd)(z_streamp);    /* inflateEnd or deflateEnd         */
@@ -29,9 +33,38 @@ struct codec_gzip_s
 
 typedef struct codec_gzip_s codec_gzip_t;
 
+/* zlib's counts are uInt, even on 64-bit hosts. Allow one probe byte
+ * beyond the budget so a trailer alone can still finish the stream. */
+static uInt gzip_output(codec_gzip_t *iz, char *dst, size_t size)
+{
+    if(iz->action == GZIP_UNCOMPRESS)
+        size = U_MIN(size, iz->remaining + 1);
+    iz->zstr.next_out = (Bytef *)dst;
+    iz->zstr.avail_out = (uInt) U_MIN(size, UINT_MAX);
+    return iz->zstr.avail_out;
+}
+
+static int gzip_written(codec_gzip_t *iz, uInt offered, size_t *dcount)
+{
+    *dcount = offered - iz->zstr.avail_out;
+    if(iz->action == GZIP_UNCOMPRESS)
+    {
+        if(*dcount > iz->remaining)
+        {
+            *dcount = 0;
+            iz->remaining = 0;
+            iz->err = Z_DATA_ERROR;
+            return ~0;
+        }
+        iz->remaining -= *dcount;
+    }
+    return 0;
+}
+
 static ssize_t gzip_flush(codec_t *codec, char *dst, size_t *dcount)
 {
     codec_gzip_t *iz;
+    uInt offered;
 
     dbg_return_if (codec == NULL, -1);
     dbg_return_if (dst == NULL, -1);
@@ -39,8 +72,8 @@ static ssize_t gzip_flush(codec_t *codec, char *dst, size_t *dcount)
 
     iz = (codec_gzip_t*)codec;
     
-    /* can't set it to NULL even if zlib must not use it (avail_in == 0) */
-    iz->zstr.next_in = (const Bytef *)0xDEADBEEF;
+    dbg_err_if(iz->err < 0);
+    iz->zstr.next_in = Z_NULL;
     iz->zstr.avail_in = 0;
 
 #if !defined(ZLIB_VERNUM) || ZLIB_VERNUM < 0x1200
@@ -54,8 +87,7 @@ static ssize_t gzip_flush(codec_t *codec, char *dst, size_t *dcount)
     }
 #endif
 
-    iz->zstr.next_out = (Bytef *)dst;
-    iz->zstr.avail_out = *dcount;
+    offered = gzip_output(iz, dst, *dcount);
 
     /* should be Z_STREAM_END while uncompressing */
     if(iz->err != Z_STREAM_END)
@@ -65,7 +97,7 @@ static ssize_t gzip_flush(codec_t *codec, char *dst, size_t *dcount)
         dbg_err_if(iz->err != Z_OK && iz->err != Z_STREAM_END);
     } 
 
-    *dcount = *dcount - iz->zstr.avail_out;   /* written */
+    dbg_err_if(gzip_written(iz, offered, dcount));
 
     return iz->err == Z_STREAM_END && *dcount == 0 ? 
         CODEC_FLUSH_COMPLETE : CODEC_FLUSH_CHUNK;
@@ -78,7 +110,7 @@ static ssize_t gzip_transform(codec_t *codec, char *dst, size_t *dcount,
         const char *src, size_t src_sz)
 {
     codec_gzip_t *iz;
-    size_t consumed;
+    uInt offered, input;
  
     dbg_return_if (codec == NULL, -1);
     dbg_return_if (src == NULL, -1);
@@ -88,19 +120,18 @@ static ssize_t gzip_transform(codec_t *codec, char *dst, size_t *dcount,
 
     iz = (codec_gzip_t*)codec;
     
-    iz->zstr.next_out = (Bytef *)dst;
-    iz->zstr.avail_out = *dcount;
-
+    dbg_err_if(iz->err < 0);
+    offered = gzip_output(iz, dst, *dcount);
+    input = (uInt) U_MIN(src_sz, UINT_MAX);
     iz->zstr.next_in = (const Bytef *)src;
-    iz->zstr.avail_in = src_sz;
+    iz->zstr.avail_in = input;
 
     iz->err = iz->op(&iz->zstr, Z_NO_FLUSH);
     dbg_err_if(iz->err != Z_OK && iz->err != Z_STREAM_END);
 
-    consumed = src_sz - iz->zstr.avail_in;  /* consumed */
-    *dcount = *dcount - iz->zstr.avail_out; /* written */
+    dbg_err_if(gzip_written(iz, offered, dcount));
 
-    return consumed; /* # of consumed input bytes */
+    return input - iz->zstr.avail_in;
 err:
     u_dbg("%s", zError(iz->err));
     return -1;
@@ -114,8 +145,9 @@ static int gzip_free(codec_t *codec)
     nop_return_if (codec == NULL, 0);
     
     iz = (codec_gzip_t*)codec;
-    dbg_err_if((err = iz->opEnd(&iz->zstr)) != Z_OK);
+    err = iz->opEnd(&iz->zstr);
     U_FREE(iz);
+    dbg_err_if(err != Z_OK);
 
     return 0;
 err:
@@ -169,6 +201,7 @@ int codec_gzip_create(int op, codec_t **piz)
     case GZIP_UNCOMPRESS:
     case ZLIB_UNCOMPRESS:
         iz->action = GZIP_UNCOMPRESS;
+        iz->remaining = GZIP_MAX_INFLATE;
         iz->op = inflate;
         iz->opEnd = inflateEnd;
         dbg_err_if(inflateInit2(&iz->zstr,

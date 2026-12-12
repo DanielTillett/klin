@@ -321,7 +321,7 @@ err:
 /* write v in decimal and a '\0' to buf (at least 21 bytes); return the
  * number of digits. snprintf() is slow for this, and it is done for every
  * status line and Content-Length */
-static size_t response_ultoa(char *buf, unsigned long v)
+static size_t response_ultoa(char *buf, unsigned long long v)
 {
     char tmp[24], *p = tmp + sizeof(tmp);
     size_t n;
@@ -415,7 +415,7 @@ int response_format_header_reuse(response_t *rs, size_t extra, char **pbuf,
 
         memcpy(status, "HTTP/1.x ", 9);
         status[7] = rs->http11 ? '1' : '0';
-        slen = 9 + response_ultoa(status + 9, (unsigned long) rs->status);
+        slen = 9 + response_ultoa(status + 9, (unsigned) rs->status);
         status[slen++] = ' ';
         memcpy(status + slen, desc, dlen);
         slen += dlen;
@@ -649,7 +649,7 @@ int response_set_content_length(response_t *rs, size_t sz)
     enum { BUFSZ = 64 };
     char buf[BUFSZ];
 
-    (void) response_ultoa(buf, (unsigned long) sz);
+    (void) response_ultoa(buf, sz);
 
     dbg_err_if(header_set_field(rs->header, "Content-Length", buf));
 
@@ -722,14 +722,10 @@ io_t* response_io(response_t *rs)
  */
 int response_redirect(response_t *rs, const char *url)
 {
-    field_t *field;
-
-    /* send Location: with redirect status code */
+    dbg_err_if(rs == NULL);
+    dbg_err_if(url == NULL);
+    dbg_err_if(header_set_field(rs->header, "Location", url));
     response_set_status(rs, HTTP_STATUS_MOVED_TEMPORARILY);
-
-    dbg_err_if(field_create("Location", url, &field));
-
-    header_add_field(rs->header, field); 
 
     return 0;
 err:
@@ -1011,6 +1007,21 @@ int response_set_body_framing(response_t *rs, ssize_t len, int can_chunk)
     while(response_get_field(rs, "Transfer-Encoding"))
         dbg_err_if(response_del_field(rs, "Transfer-Encoding"));
 
+    /* A streaming response, HEAD or 304 can retain a supplied length.
+       Never forward an ambiguous value, even if no body follows. */
+    if((len < 0 || !response_has_body(rs)) && response_get_field(rs, "Content-Length"))
+    {
+        const char *v = response_get_field_value(rs, "Content-Length");
+        if(header_count_field(rs->header, "Content-Length") != 1 ||
+                !v || !*v || v[strspn(v, "0123456789")])
+        {
+            rs->keep_alive = 0;
+            can_chunk = 0;
+            while(response_get_field(rs, "Content-Length"))
+                dbg_err_if(response_del_field(rs, "Content-Length"));
+        }
+    }
+
     if(!response_has_body(rs))
     {
         /* no body is sent (see rsfilter); 1xx and 204 must not even
@@ -1021,7 +1032,7 @@ int response_set_body_framing(response_t *rs, ssize_t len, int can_chunk)
     } else if(len >= 0) {
         /* the whole body is known: its measured length wins (it is usually
          * what the page set already, e.g. for a static file) */
-        (void) response_ultoa(clen, (unsigned long) len);
+        (void) response_ultoa(clen, (unsigned long long) len);
         if(header_count_field(rs->header, "Content-Length") != 1 ||
                 strcmp(response_get_field_value(rs, "Content-Length"), clen))
         {
@@ -1029,7 +1040,7 @@ int response_set_body_framing(response_t *rs, ssize_t len, int can_chunk)
                 dbg_err_if(response_del_field(rs, "Content-Length"));
             dbg_err_if(response_set_field(rs, "Content-Length", clen));
         }
-    } else if(header_get_field(rs->header, "Content-Length") == NULL) {
+    } else if(!response_get_field(rs, "Content-Length")) {
         /* streamed body of unknown length */
         if(rs->http11 && can_chunk) {
             dbg_err_if(response_set_field(rs, "Transfer-Encoding", "chunked"));

@@ -1065,6 +1065,12 @@ def run_websocket_checks(check, plain, secure):
             ("unknown opcode", lambda w: w.send_frame(3, b"x"), 1002),
             ("fragmented ping", lambda w: w.send_frame(9, b"x", fin=False), 1002),
             ("long ping", lambda w: w.send_frame(9, b"x" * 126), 1002),
+            ("one-byte close", lambda w: w.send_frame(8, b"x"), 1002),
+            ("invalid close reason", lambda w: w.send_frame(8, b"\x03\xe8\xff"), 1007),
+            ("non-minimal 16-bit length", lambda w: w.sock.sendall(b"\x81\xfe\0\x01"), 1002),
+            ("non-minimal 64-bit length", lambda w: w.sock.sendall(
+                b"\x82\xff" + (65535).to_bytes(8, "big")), 1002),
+            ("high length bit", lambda w: w.sock.sendall(b"\x82\xff\x80" + bytes(7)), 1002),
             ("stray continuation", lambda w: w.send_frame(0, b"x"), 1002),
             ("new message inside a message",
              lambda w: (w.send_frame(1, b"a", fin=False), w.send_frame(1, b"b")), 1002),
@@ -1077,6 +1083,26 @@ def run_websocket_checks(check, plain, secure):
         code = ws.close_code()
         ws.close()
         check(code == want, f"{name}: close code {code}, expected {want}")
+    for value in (999, 1000, 1003, 1004, 1005, 1006, 1007, 1011, 1012, 2999, 3000, 4999, 5000):
+        ws = WebSocket(plain)
+        ws.send_frame(8, value.to_bytes(2, "big") + "ok ✓".encode())
+        want = value if value in (1000, 1003, 1007, 1011, 3000, 4999) else 1002
+        check(ws.close_code() == want, f"WebSocket close code {value}")
+        ws.close()
+
+    # Empty, masked frames in one write, including the exact allowed limits.
+    ws = WebSocket(plain)
+    ws.sock.sendall(b"\x01\x80" + bytes(4) + (b"\0\x80" + bytes(4)) * 510 +
+                    b"\x80\x80" + bytes(4))
+    check(ws.frame() == (1, b""), "512 WebSocket fragments refused")
+    ws.sock.sendall(b"\x01\x80" + bytes(4) + (b"\0\x80" + bytes(4)) * 512)
+    check(ws.close_code() == 1009, "WebSocket fragment budget not enforced")
+    ws.close()
+    ws = WebSocket(plain)
+    ws.sock.sendall((b"\x89\x80" + bytes(4)) * 17)
+    check(all(ws.frame() == (10, b"") for _ in range(16)) and ws.close_code() == 1008,
+          "WebSocket control frame budget not enforced")
+    ws.close()
     ws = WebSocket(plain, b"/ws.kl1?max=1000")
     ws.send("a" * 1000)
     ok = ws.frame() == (1, b"a" * 1000)
@@ -1087,7 +1113,11 @@ def run_websocket_checks(check, plain, secure):
     check(ok and code == 1009, f"Message limit: {ok} {code}")
 
     # refused handshakes
+    host = f"127.0.0.1:{plain}".encode()
     for name, kwargs, want in [
+            ("duplicate Origin", {"extra": b"Origin: http://" + host + b"\r\n"}, 403),
+            ("non-HTTP Origin", {"origin": b"file://" + host}, 403),
+            ("HTTPS on plain socket", {"origin": b"https://" + host}, 403),
             ("another site's page", {"origin": b"http://evil.example"}, 403),
             ("version 8", {"version": b"8"}, 426),
             ("no key", {"key": b""}, 400),
@@ -1095,6 +1125,10 @@ def run_websocket_checks(check, plain, secure):
         ws = WebSocket(plain, **kwargs)
         ws.close()
         check(ws.status == want and not ws.accepted(), f"Handshake with {name}: {ws.status}")
+    ws = WebSocket(secure, context=client_context(ssl.TLSVersion.TLSv1_3),
+                   origin=f"http://127.0.0.1:{secure}".encode())
+    check(ws.status == 403, "HTTP Origin on a secure WebSocket")
+    ws.close()
     ws = WebSocket(plain, origin=False)
     check(ws.accepted(), "Handshake without Origin (not a browser) refused")
     ws.close()
@@ -2788,6 +2822,13 @@ def make_file_tree(temp):
     (pub / "pattern.bin").write_bytes(FILE_PATTERN)
     (pub / "big.bin").write_bytes(b"x" * BIG_FILE)
     (pub / "sub/s.txt").write_text("in a subdirectory\n")
+    (pub / "sub/index.html").write_text("directory index\n")
+    (pub / "a?b #").mkdir()
+    (pub / "a?b #/index.html").write_text("encoded directory index\n")
+    sibling = temp / "cgi-bin-extra"
+    sibling.mkdir()
+    (sibling / "fixture").write_text("#!/bin/sh\nprintf 'X-Ran: yes\\r\\n\\r\\nran'\n")
+    (sibling / "fixture").chmod(0o755)
     (pub / "in").symlink_to("hello.txt")
     (pub / "out").symlink_to("../secret.txt")
     (pub / "dirlink").symlink_to("..")
@@ -2796,6 +2837,9 @@ def make_file_tree(temp):
     (other / "only.txt").write_text("open vhost\n")
     (other / "out").symlink_to("../secret.txt")
     scripts = {
+        "headers.sh": "printf 'Status: 201 Created\\r\\nSet-Cookie: one=1\\r\\n"
+                      "Set-Cookie: two=2\\r\\nTransfer-Encoding: bogus\\r\\n\\r\\ncreated'",
+        "nph-raw.sh": "printf 'HTTP/1.1 200 OK\\r\\nContent-Length: 3\\r\\n\\r\\nraw'",
         "env.sh": "printf 'Content-Type: text/plain\\r\\n\\r\\n'\nenv\n",
         "limits.sh": "printf 'Content-Type: text/plain\\r\\n\\r\\n'\n"
                      "echo \"cpu=$(ulimit -t) as=$(ulimit -v) core=$(ulimit -c)\"\n",
@@ -2807,6 +2851,8 @@ def make_file_tree(temp):
         "closed.sh": "printf 'Content-Type: text/plain\\r\\n\\r\\nclosed\\n'\nexec >&-\nsleep 33\n",
         "unread.sh": "exec sleep 47\n",
     }
+    for i, status in enumerate(("099", "600", "2000", "200oops", "+201", "bad")):
+        scripts[f"invalid-{i}.sh"] = f"printf 'Status: {status}\\r\\n\\r\\ninvalid'"
     setsid = shutil.which("setsid")
     if setsid:
         pidfile = shlex.quote(str(temp / "cgi-helper.pid"))
@@ -2823,6 +2869,9 @@ def make_file_tree(temp):
     (temp / "outside.sh").write_text("#!/bin/sh\nprintf 'Content-Type: text/plain\\r\\n\\r\\noutside\\n'\n")
     (temp / "outside.sh").chmod(0o755)
     (cgi / "linked.sh").symlink_to("../outside.sh")
+
+
+LONG_HOST = ".".join(["a" * 60, "b" * 60, "example", "test"])
 
 
 def files_config(temp):
@@ -2850,6 +2899,16 @@ def files_config(temp):
         dir_root /www
         dir_alias /pub {temp / 'pub-open'}
         follow_symlinks yes
+    }}
+    {LONG_HOST}
+    {{
+        dir_root /www
+        server_sig Long&Host
+    }}
+    [::1]
+    {{
+        dir_root /www
+        server_sig IPv6<test>
     }}
     off.test
     {{
@@ -2989,6 +3048,23 @@ def run_file_checks(check, files, temp, cgi):
 
     if not cgi:
         return
+
+    raw = b"GET /cgi-bin/headers.sh HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    head, _, body = exchange(files, raw).partition(b"\r\n\r\n")
+    check(head.startswith(b"HTTP/1.1 201") and body == b"created" and
+          b"transfer-encoding:" not in head.lower() and b"\r\nstatus:" not in head.lower() and
+          [v for v in head.splitlines() if v.lower().startswith(b"set-cookie:")] ==
+          [b"Set-Cookie: one=1", b"Set-Cookie: two=2"], f"CGI header merge: {head!r}")
+    for i in range(6):
+        status, body, _ = get(f"/cgi-bin/invalid-{i}.sh".encode())
+        check(status == b"502" and body != b"invalid", f"Invalid CGI status {i}: {status}")
+    reply = exchange(files, raw.replace(b"headers.sh", b"nph-raw.sh") +
+                     b"GET /pub/hello.txt HTTP/1.1\r\nHost: x\r\n\r\n", close=False)
+    check(reply == b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nraw",
+          f"NPH output reframed: {reply!r}")
+    reply = exchange(files, raw.replace(b"cgi-bin/headers.sh", b"static/cgi-bin-extra/fixture"))
+    check(b"X-Ran: yes" not in reply.partition(b"\r\n\r\n")[0] and reply.endswith(b"'\n"),
+          f"Script alias matched a sibling: {reply[:200]!r}")
 
     # the environment: request fields but the credentials, Proxy (httpoxy)
     # and names with an underscore; klind's own variables pass_env lists
@@ -3302,6 +3378,102 @@ def run_root_checks(check, daemon, env, temp):
         stop(process)
 
 
+def run_phase2_checks(check, plain, files, secure):
+    """Request syntax, error pages, redirects and per-request limits."""
+    line = b"GET /phase2.kl1 HTTP/1.1\r\n"
+    for bad in (b" " + line, b"\t" + line, line.replace(b" ", b"  ", 1),
+                line.replace(b" HTTP", b"  HTTP"), line.replace(b" ", b"\t", 1),
+                line.replace(b" HTTP", b"\tHTTP"), line.replace(b".kl1", b".kl1\r"),
+                line[:-2] + b" \r\n", line[:-2] + b" extra\r\n", line[:-2] + b"\n",
+                line[:-2] + b"\0extra\r\n"):
+        reply = exchange(plain, bad + b"Host: localhost\r\n\r\n", close=False)
+        check(b" 400 " in reply.splitlines()[0], f"Request line accepted: {bad!r}")
+    for host in (b"", b"Host:\r\n", b"Host: a b\r\n", b"Host: a\tb\r\n",
+                 b"Host: x\r\nHost: x\r\n", b"Host: x\r\nhOsT: y\r\n",
+                 b"Host: [::1\r\n", b"Host: a:x\r\n", b"Host: " + b"x" * 264 + b"\r\n"):
+        reply = exchange(plain, line + host + b"\r\n")
+        check(b" 400 " in reply.splitlines()[0], f"Bad Host accepted: {host[:64]!r}")
+    reply = exchange(plain, line.replace(b"1.1", b"1.0") + b"Host: a\r\nHost: b\r\n\r\n")
+    check(b" 400 " in reply.splitlines()[0], "HTTP/1.0 accepted duplicate Host")
+    for host, signature in ((LONG_HOST.encode() + b".:80", b"Long&amp;Host"),
+                            (b"[::1]", b"IPv6&lt;test&gt;"), (b"[::1]:80", b"IPv6&lt;test&gt;")):
+        request = b"GET /missing<x>?q=a&b HTTP/1.1\r\nHost: " + host + b"\r\n"
+        for extra, status in ((b"", b"404"), (b"Bad Header: field\r\n", b"400")):
+            head, _, body = exchange(files, request + extra + b"\r\n").partition(b"\r\n\r\n")
+            check(status in head.splitlines()[0] and b"/missing&lt;x&gt;?q=a&amp;b" in body and
+                  b"<address>" + signature + b" web server</address>" in body,
+                  f"Error page for {host!r}: {head[:80]!r} {body[:300]!r}")
+    for path in (b"//pub/sub", b"///pub/./sub", b"/pub/sub"):
+        reply = exchange(files, b"GET " + path + b"?a=1&b=2 HTTP/1.1\r\nHost: x\r\n\r\n")
+        check(b" 302 " in reply.splitlines()[0] and b"Location: /pub/sub/?a=1&b=2" in reply.splitlines(),
+              f"Directory redirect for {path!r}: {reply[:350]!r}")
+    reply = exchange(files, b"GET /pub/a%3Fb%20%23?q=1 HTTP/1.1\r\nHost: x\r\n\r\n")
+    check(b"Location: /pub/a%3Fb%20%23/?q=1" in reply.splitlines(), "Decoded path changed query")
+    reply = exchange(files, b"GET /pub/sub?" + b"x" * 2040 + b" HTTP/1.1\r\nHost: x\r\n\r\n")
+    check(b"location:" not in reply.lower(), "Truncated Location emitted")
+
+    cookies = line + b"Host: x\r\nCookie: first=" + b"a" * 4800 + b"; last=ok\r\n\r\n"
+    reply = exchange(plain, cookies)
+    check(b"args=empty last=ok " in reply, "Dynamic arguments or long cookie field")
+    cookies = line + b"Host: x\r\nCookie: " + b"a=1; " * 255 + b"\r\nCookie: last=ok"
+    check(b"args=empty last=ok " in exchange(plain, cookies + b"\r\n\r\n"), "256 cookies refused")
+    check(b" 400 " in exchange(plain, cookies + b"; b=2\r\n\r\n").splitlines()[0],
+          "Cookie count limit was not shared across fields")
+
+    # A trickle of TLS records must not restart the whole-header deadline.
+    with Connection(secure, client_context(ssl.TLSVersion.TLSv1_3)) as conn:
+        conn.send(line + b"Host: localhost\r\n")
+        start = time.monotonic()
+        conn.sock.settimeout(0.25)
+        closed = False
+        try:
+            for _ in range(16):
+                conn.send(b"X: a\r\n")
+                try:
+                    if not conn.sock.recv(1):
+                        closed = True
+                        break
+                except socket.timeout:
+                    continue
+        except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+            closed = True
+        elapsed = time.monotonic() - start
+        check(closed and 1 < elapsed < 4, f"TLS header trickle deadline: {elapsed:.1f}s")
+
+
+def run_unix_checks(args, check, daemon, env, temp):
+    """A Unix listener with unnamed, filesystem and abstract peers."""
+    path = str(temp / "http.sock")
+    config = temp / "unix.conf"
+    config.write_text("server_list local\nallow_root yes\nlocal\n{\ntype http\n"
+                      f"addr unix://{path}\ndir_root /www\nprefork.start_child 1\n"
+                      "prefork.max_child 1\n}\n")
+    command = [str(daemon), "-F", "-f", str(config)] + ([] if args.prefork else ["-d"])
+    proc = subprocess.Popen(command, env=env, start_new_session=True, stdout=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 10
+        while not os.path.exists(path) and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        clients = [("", ""), (str(temp / "peer"), str(temp / "peer"))]
+        if sys.platform.startswith("linux"):
+            name = temp.name.ljust(107, "x")
+            clients.append(("\0" + name, "@" + name))
+        for bind, expected in clients:
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(5)
+                if bind:
+                    sock.bind(bind)
+                sock.connect(path)
+                sock.sendall(b"GET /phase2.kl1 HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+                reply = b"".join(iter(lambda: sock.recv(4096), b""))
+                check(f"local={path} peer={expected}\n".encode() in reply,
+                      f"Unix peer address {expected!r}: {reply[-240:]!r}")
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=5)
+
+
 def run_server_checks(args, env, output, daemon):
     checks = 0
 
@@ -3335,6 +3507,7 @@ def run_server_checks(args, env, output, daemon):
         run_keymgr_dump_checks(check, daemon, env, temp, cert, key)
         run_bad_tls_checks(check, daemon, env, temp, cert, key)
         run_ipv6_checks(args, check, daemon, env, temp, cert, key)
+        run_unix_checks(args, check, daemon, env, temp)
         run_bad_server_checks(check, daemon, env, temp)
         run_orphan_checks(check, daemon, env, temp)
         run_pid_file_checks(check, daemon, env, temp)
@@ -3416,6 +3589,7 @@ def run_server_checks(args, env, output, daemon):
                             raise TimeoutError(log_path.read_text()[-6000:])
                         time.sleep(0.1)
                 request = b"GET /static/hello.txt HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                run_phase2_checks(check, plain, files, secure)
                 response = exchange(plain, request)
                 check(b"200 OK" in response and response.endswith(b"klin integration test\n"), "GET failed")
                 check(b"\r\nServer: klin/" in response, f"Wrong Server header: {response[:300]!r}")
@@ -3436,7 +3610,7 @@ def run_server_checks(args, env, output, daemon):
                     (b"X: " + b"x" * 1000 + b"\r\n") * 70,
                 ]
                 for header in malformed:
-                    reply = exchange(plain, b"GET /static/hello.txt HTTP/1.1\r\n" + header + b"\r\n")
+                    reply = exchange(plain, b"GET /static/hello.txt HTTP/1.1\r\nHost: x\r\n" + header + b"\r\n")
                     check(b"200 OK" not in reply, f"Accepted malformed headers: {header[:80]!r}")
                 for path in [b"hello.txt%00suffix", b"%", b"%4", b"%GG"]:
                     reply = exchange(plain, request.replace(b"hello.txt", path))

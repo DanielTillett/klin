@@ -127,6 +127,8 @@ static ssize_t io_ssl_read(io_t *io_, char *buf, size_t size)
 
     for(;;)
     {
+        if(timerm_armed())
+            (void) timerm_run();
         nop_err_if(io_ssl->fd < 0);     /* closed by an alarm */
 
         if((c = SSL_read(io_ssl->ssl, buf, (int) U_MIN(size, INT_MAX))) > 0)
@@ -160,6 +162,8 @@ static ssize_t io_ssl_write(io_t *io_, const char *buf, size_t size)
 
     for(;;)
     {
+        if(timerm_armed())
+            (void) timerm_run();
         nop_err_if(io_ssl->fd < 0);     /* closed by an alarm */
 
         if((c = SSL_write(io_ssl->ssl, buf, (int) size)) > 0)
@@ -295,6 +299,9 @@ int io_ssl_create(int fd, int flags, int client_mode,
 
     io_ssl->fd = fd;
     io_ssl->flags = flags;
+    /* Install cleanup before any of the fallible TLS/descriptor setup. */
+    io_ssl->io.close = io_ssl_close;
+    io_ssl->io.free = io_ssl_free;
 
     io_ssl->ssl = SSL_new(ssl_ctx);
     dbg_err_if(io_ssl->ssl == NULL);
@@ -310,13 +317,15 @@ int io_ssl_create(int fd, int flags, int client_mode,
         dbg_err_if(ioctlsocket(fd, FIONBIO, &on) != 0);
     }
 #else
-    dbg_err_sif(fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) == -1);
+    {
+        int fl = fcntl(fd, F_GETFL);
+        dbg_err_sif(fl < 0);
+        dbg_err_sif(fcntl(fd, F_SETFL, fl | O_NONBLOCK) == -1);
+    }
 #endif
 
     io_ssl->io.read = io_ssl_read;
     io_ssl->io.write = io_ssl_write;
-    io_ssl->io.close = io_ssl_close; 
-    io_ssl->io.free = io_ssl_free; 
     io_ssl->io.size = 0;
 
     /* set the secure flag (encrypted connection) */

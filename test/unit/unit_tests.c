@@ -27,6 +27,9 @@
 #include <klin/conntab.h>
 #include <klin/emb.h>
 #include <klin/field.h>
+#include <klin/cgi.h>
+#include <klin/ws.h>
+#include "../../src/libpage/field_internal.h"
 #include <klin/header.h>
 #include <klin/http.h>
 #include <klin/dypage.h>
@@ -56,6 +59,7 @@
 #include <openssl/core_names.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
+#include <openssl/ssl.h>
 #endif
 #ifdef HAVE_LIBZ
 #include <klin/cgzip.h>
@@ -3022,6 +3026,411 @@ end:
 }
 #endif
 
+/* Phase 2 defensive hardening regressions. */
+static void test_phase2_request(void)
+{
+    static const char type[] = "multipart/form-data; boundary=xyz";
+    static const char quoted[] = "multipart/form-data; xboundary=no; "
+        "note=\"ignore; boundary=no\"; boundary \t= \"xyz\"";
+    static const char head[] =
+        "--xyz\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\n";
+    static const char tail[] = "\r\n--xyz--\r\n";
+    char wire[] = "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\n";
+    char body[8192], value[4100];
+    http_t http = { 0 };
+    request_t *rq = NULL;
+    io_t *io = NULL;
+    size_t n;
+
+    CHECK(cgi_set_request(NULL) != 0);
+    CHECK(test_http_init(&http, NULL) == 0);
+    check_request_args(&http, "POST", "", type, "preamble\r\n--xyz--\r\nepilogue",
+            0, 0, 0, 0);
+    check_request_args(&http, "POST", "", type, "--xyz--", 0, 0, 0, 0);
+    check_request_args(&http, "POST", "", "multipart/form-data; xboundary=xyz",
+            "--xyz--\r\n", HTTP_STATUS_BAD_REQUEST, 0, 0, 0);
+    check_request_args(&http, "POST", "", "multipart/form-data; boundary=\"\"",
+            "----\r\n", HTTP_STATUS_BAD_REQUEST, 0, 0, 0);
+    check_request_args(&http, "POST", "", "multipart/form-data; boundary=\"xyz",
+            "--xyz--\r\n", HTTP_STATUS_BAD_REQUEST, 0, 0, 0);
+    snprintf(body, sizeof body, "%svalue\r\n--xyz-", head);
+    check_request_args(&http, "POST", "", type, body, HTTP_STATUS_BAD_REQUEST,
+            0, 1, 0);
+
+    /* A false prefix followed by a real delimiter, across the 4 KiB seam. */
+    memset(value, 'x', sizeof value);
+    for(n = 4090; n < sizeof value; ++n)
+    {
+        memcpy(value + n - 2, "\r\n", 2);
+        memcpy(body, head, sizeof head - 1);
+        memcpy(body + sizeof head - 1, value, n);
+        memcpy(body + sizeof head - 1 + n, tail, sizeof tail);
+        check_large_form(&http, quoted, body, strlen(body), value, n);
+    }
+
+    CHECK(request_create(&http, &rq) == 0);
+    CHECK(io_mem_create(wire, sizeof wire - 1, 0, &io) == 0);
+    request_bind(rq, io);
+    io->rtot = (SIZE_MAX >> 1) - (sizeof wire - 1) - 3;
+    CHECK(request_parse_header(rq, NULL, NULL) != 0 &&
+            request_parse_status(rq) == HTTP_STATUS_BAD_REQUEST && !io->rlimited);
+    request_free(rq);
+    test_http_term(&http);
+}
+
+static void test_phase2_response(void)
+{
+    static const char *bad[] = { "", "-1", "+2", " 3", "1,1", "1x", "1" };
+    http_t http = { 0 };
+    response_t *rs = NULL;
+    field_t *field;
+    size_t i;
+
+    CHECK(test_http_init(&http, NULL) == 0);
+    for(i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+    {
+        CHECK(response_create(&http, &rs) == 0);
+        response_set_keep_alive(rs, 1, 1);
+        CHECK(response_set_field(rs, "Content-Length", bad[i]) == 0);
+        if(!strcmp(bad[i], "1"))
+        {
+            CHECK(field_create("content-length", "1", &field) == 0);
+            CHECK(header_add_field(response_get_header(rs), field) == 0);
+        }
+        CHECK(response_set_body_framing(rs, -1, 1) == 0);
+        response_set_header_sent(rs);
+        CHECK(!response_get_keep_alive(rs) && !response_get_field(rs, "Content-Length"));
+        response_free(rs);
+    }
+
+    CHECK(response_create(&http, &rs) == 0);
+    CHECK(response_redirect(rs, NULL) != 0 && !response_get_field(rs, "Location"));
+    CHECK(!response_redirect(rs, "/one") && !response_redirect(rs, "/two"));
+    CHECK(header_count_field(response_get_header(rs), "Location") == 1 &&
+            !strcmp(response_get_field_value(rs, "Location"), "/two"));
+#if SIZE_MAX > UINT32_MAX
+    CHECK(!response_set_content_length(rs, UINT64_C(4294967297)));
+    CHECK(!strcmp(response_get_field_value(rs, "Content-Length"), "4294967297"));
+    CHECK(!response_set_body_framing(rs, INT64_C(4294967298), 0));
+    CHECK(!strcmp(response_get_field_value(rs, "Content-Length"), "4294967298"));
+#endif
+    response_free(rs);
+    test_http_term(&http);
+}
+
+/* Inject one allocation failure and let error reporting allocate normally. */
+static void *fail_malloc_once(size_t size)
+{
+    (void)size;
+    u_memory_set_malloc(malloc);
+    return NULL;
+}
+
+static void *fail_calloc_once(size_t n, size_t size)
+{
+    (void)n;
+    (void)size;
+    u_memory_set_calloc(calloc);
+    return NULL;
+}
+
+static int wiped;
+static void check_decoded_free(void *p)
+{
+    if(p)
+        wiped = !memcmp(p, "\0\0\0", 3);
+    free(p);
+}
+
+static void test_phase2_storage(void)
+{
+    static const char *names[] = { "authorization", "PROXY-Authorization",
+        "Cookie", "sEt-Cookie" };
+    field_t *f = NULL, *again = NULL;
+    var_t *v = NULL;
+    size_t i, j;
+    unsigned char decoded[4];
+    size_t n = sizeof decoded;
+
+    for(i = 0; i < sizeof names / sizeof names[0]; ++i)
+    {
+        CHECK(!field_create(names[i], "test value", &f));
+        CHECK(field_store(f, "X", SIZE_MAX, "y", 1) != 0);
+        CHECK(field_store(f, "X", 1, "y", SIZE_MAX - 2) != 0);
+        field_free(f);
+        CHECK(!field_create(NULL, NULL, &again) && again == f);
+        for(j = 0; j < again->bufsz && !again->buf[j]; ++j)
+            continue;
+        CHECK(again->bufsz && j == again->bufsz);
+        field_free(again);
+    }
+    CHECK(!var_bin_create("n", (const unsigned char *)"old", 3, &v));
+    CHECK(var_set_bin_value(v, (const unsigned char *)"x", SIZE_MAX) != 0);
+    u_memory_set_malloc(fail_malloc_once);
+    CHECK(var_set_bin_value(v, (const unsigned char *)"new value", 9) != 0);
+    u_memory_set_malloc(malloc);
+    CHECK(var_get_value_size(v) == 3 && !strcmp(var_get_value(v), "old"));
+    CHECK(!var_set_bin_value(v, (const unsigned char *)var_get_value(v) + 1, 2));
+    CHECK(!strcmp(var_get_value(v), "ld"));
+    var_free(v);
+
+    CHECK(klin_b64_decode("Zh==", 4, decoded, &n) != 0);
+    CHECK(klin_b64_decode("Zm9=", 4, decoded, &n) != 0);
+    u_memory_set_free(check_decoded_free);
+    CHECK(!klin_b64_decode("Zm8=", 4, decoded, &n) && n == 2 && !memcmp(decoded, "fo", 2));
+    u_memory_set_free(free);
+    CHECK(wiped);
+    CHECK(!klin_b64_decode("Zg==", 4, decoded, &n) && n == 1 && decoded[0] == 'f');
+}
+
+static void test_phase2_json_date(void)
+{
+    enum { N = 20000, CAP = N * 20 };
+    static const time_t dates[] = { 0, 784111777, 951782400, 1609459199, 2147483647 };
+    static const char *bad[] = {
+        "Thu, 00 Jan 1970 00:00:00 GMT", "Thu, 01 Jan 0000 00:00:00 GMT",
+        "Thu, 29 Feb 1900 00:00:00 GMT", "Thu, 31 Apr 2020 00:00:00 GMT",
+        "Thu, 01 Jan 1970 24:00:00 GMT", "Thu, 01 Jan 1970 00:60:00 GMT",
+        "Thu, 01 Jan 1970 00:00:60 GMT", "Sun Foo  6 08:49:37 1994"
+    };
+    char *text = malloc(CAP), date[RFC822_DATE_BUFSZ];
+    size_t i, pos = 1;
+    json_t *j = NULL;
+    time_t ts;
+
+    CHECK(text != NULL);
+    if(!text)
+        return;
+    text[0] = '{';
+    for(i = 0; i < N; ++i)
+        pos += snprintf(text + pos, CAP - pos, "\"k%zu\":%zu,", i, i);
+    text[pos - 1] = '}';
+    CHECK(!parse(text, &j) && json_count(j) == N);
+    CHECK(j && !strcmp(json_key_at(j, 0), "k0") &&
+            !strcmp(json_key_at(j, N - 1), "k19999") &&
+            json_number(json_get(j, "k16384")) == 16384);
+    json_free(j);
+    strcpy(text + pos - 1, ",\"k\\u0030\":1}");
+    CHECK(refused(text));
+    strcpy(text + pos - 1, ",\"a\\u0000b\":1,\"a\\u0000c\":2,\"a\\u0000b\":3}");
+    CHECK(refused(text));
+    free(text);
+
+    for(i = 0; i < sizeof dates / sizeof dates[0]; ++i)
+        CHECK(!u_tt_to_rfc822(date, dates[i]) && !u_httpdate_to_tt(date, &ts) &&
+                ts == dates[i]);
+    CHECK(!u_httpdate_to_tt("Sunday, 06-Nov-94 08:49:37 GMT", &ts) && ts == 784111777);
+    CHECK(!u_httpdate_to_tt("Sun Nov  6 08:49:37 1994", &ts) && ts == 784111777);
+    for(i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+        CHECK(u_httpdate_to_tt(bad[i], &ts) != 0);
+}
+
+static int count_dir_item(struct dirent *de, const char *path, void *arg)
+{
+    (void)de;
+    (void)path;
+    ++*(int *)arg;
+    return 0;
+}
+
+static void test_phase2_tempfiles(void)
+{
+    char dir[] = "/tmp/klin-temp-XXXXXX", path[2][U_FILENAME_MAX];
+    char bad[U_FILENAME_MAX], link[U_FILENAME_MAX];
+    io_t *io = NULL;
+    int i, count = 0;
+    struct stat st;
+
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(bad, sizeof bad, "%s/missing", dir);
+    CHECK(u_tmpfile_open(bad, &io) != 0 && !io);
+    /* io_fd_create and io_name_set fail after the exclusive create. */
+    u_memory_set_calloc(fail_calloc_once);
+    CHECK(u_tmpfile_open(dir, &io) != 0 && !io);
+    u_memory_set_calloc(calloc);
+    u_memory_set_malloc(fail_malloc_once);
+    CHECK(u_tmpfile_open(dir, &io) != 0 && !io);
+    u_memory_set_malloc(malloc);
+    CHECK(!u_foreach_dir_item(dir, S_IFREG, count_dir_item, &count) && !count);
+    for(i = 0; i < 2; ++i)
+    {
+        const char *suffix;
+        CHECK(!u_tmpfile_open(dir, &io));
+        if(!io)
+            break;
+        CHECK(!io_name_get(io, path[i], sizeof path[i]));
+        suffix = strrchr(path[i], '_');
+        CHECK(!strncmp(path[i], dir, strlen(dir)) && suffix &&
+                strlen(++suffix) == 32 && strspn(suffix, "0123456789abcdefABCDEF") == 32);
+        CHECK(!fstat(io_fd_get_d(io), &st) && (st.st_mode & 0777) == 0600);
+        CHECK((fcntl(io_fd_get_d(io), F_GETFD) & FD_CLOEXEC) != 0);
+        io_free(io);
+        io = NULL;
+    }
+    CHECK(i == 2 && strcmp(path[0], path[1]));
+    CHECK(!u_foreach_dir_item(dir, S_IFREG, count_dir_item, &count) && count == 2);
+    while(i)
+        unlink(path[--i]);
+    /* stat of a dangling link fails after opendir. The descriptor must
+       be available again on return, even on the error path. */
+    snprintf(link, sizeof link, "%s/link", dir);
+    CHECK(!symlink(bad, link));
+    i = open(dir, O_RDONLY);
+    CHECK(i >= 0);
+    close(i);
+    CHECK(u_foreach_dir_item(dir, S_IFREG, count_dir_item, &count) != 0);
+    CHECK(fcntl(i, F_GETFD) == -1 && errno == EBADF);
+    unlink(link);
+    rmdir(dir);
+}
+
+static ssize_t phase2_write_error(io_t *io, const char *buf, size_t n)
+{
+    (void)io;
+    (void)buf;
+    (void)n;
+    return -1;
+}
+
+static void test_phase2_io(void)
+{
+    char data[8192], line[4097];
+    io_t *io = NULL;
+    memset(data, 'a', sizeof data);
+    CHECK(!io_mem_create(data, sizeof data, 0, &io));
+    io_set_read_limit(io, 4096);
+    CHECK(io_gets(io, line, sizeof line) == 4096 && line[4096] == 0);
+    CHECK(io_tell(io) == 4096 && io->rcount == 0);
+    io_free(io);
+
+    CHECK(!io_mem_create(data, sizeof data, 0, &io));
+    CHECK(!io_printf(io, "%04096d", 1) && !io_flush(io));
+    CHECK(io_tell(io) == 4096 && data[4095] == '1' && data[4096] == 'a');
+    io->write = phase2_write_error;
+    CHECK(io_printf(io, "%05000d", 1) < 0);   /* heap buffer freed on failure */
+    io_free(io);
+
+#ifdef SSL_OPENSSL
+    {
+        SSL_CTX *ssl = SSL_CTX_new(TLS_method());
+        io = NULL;
+        CHECK(ssl && io_ssl_create(-1, 0, 1, (struct tls_ctx_s *)ssl, &io) != 0);
+        CHECK(!io);
+        SSL_CTX_free(ssl);
+    }
+#endif
+
+#ifdef __linux__
+    {
+        int pair[2], fd;
+        off_t left = 1;
+        talarm_t *al = NULL;
+        FILE *file = tmpfile();
+        CHECK(file != NULL);
+        if(!file)
+            return;
+        fd = fileno(file);
+        CHECK(write(fd, "a", 1) == 1 && lseek(fd, 0, SEEK_SET) == 0);
+        CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+        CHECK(!io_fd_create(pair[0], IO_FD_CLOSE, &io));
+        CHECK(!timerm_add(0, on_io_close, io, &al));
+        CHECK(io_fd_sendfile(io, fd, &left) < 0 && left == 1 && io_fd_get_d(io) < 0);
+        CHECK(!timerm_del(al));
+        io_free(io);
+        close(pair[1]);
+        fclose(file);
+    }
+#endif
+}
+
+#ifdef SSL_OPENSSL
+static void test_phase2_ws_deadline(void)
+{
+    static const char handshake[] = "GET / HTTP/1.1\r\nHost: localhost\r\n"
+        "Connection: upgrade\r\nUpgrade: websocket\r\nOrigin: HTTP://localhost\r\n"
+        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+    http_t http = { 0 };
+    request_t *rq = NULL;
+    response_t *rs = NULL;
+    ws_t *ws = NULL;
+    io_t *io = NULL;
+    int pair[2], type, left;
+    size_t len;
+    const char *data;
+
+    CHECK(!test_http_init(&http, NULL));
+    CHECK(!socketpair(AF_UNIX, SOCK_STREAM, 0, pair));
+    CHECK(!request_create(&http, &rq) && !response_create(&http, &rs));
+    CHECK(!io_fd_create(pair[0], IO_FD_CLOSE, &io));
+    request_bind(rq, io);
+    CHECK(write(pair[1], handshake, sizeof handshake - 1) == sizeof handshake - 1);
+    CHECK(!request_parse_header(rq, NULL, NULL));
+    CHECK(!ws_accept(rq, rs, NULL, 0, &ws));
+    CHECK(write(pair[1], "\x01\x80\0\0\0\0", 6) == 6);
+    CHECK(ws_recv(ws, &type, &data, &len) == WS_AGAIN && timerm_armed());
+    left = timerm_run();
+    usleep(50000);
+    CHECK(write(pair[1], "\x00\x80\0\0\0\0", 6) == 6);
+    CHECK(ws_recv(ws, &type, &data, &len) == WS_AGAIN);
+    CHECK(timerm_armed() && timerm_run() < left);
+    CHECK(write(pair[1], "\x80\x80\0\0\0\0", 6) == 6);
+    CHECK(!ws_recv(ws, &type, &data, &len) && !timerm_armed());
+    ws_free(ws);
+    request_free(rq);
+    response_free(rs);
+    close(pair[1]);
+    test_http_term(&http);
+}
+#endif
+
+#ifdef HAVE_LIBZ
+static void test_phase2_gzip(void)
+{
+    static unsigned char zeros[65536], packed[131072];
+    static char out[65536];
+    codec_t *codec = NULL;
+    z_stream z = { 0 };
+    size_t n = sizeof out, used, total;
+    ssize_t rc = 0;
+    int i;
+
+    /* Aborting an unfinished deflater makes deflateEnd report an error. */
+    CHECK(!codec_gzip_create(GZIP_COMPRESS, &codec));
+    CHECK(codec->transform(codec, out, &n, "data", 4) == 4);
+    CHECK(codec->free(codec) != 0);   /* LeakSanitizer checks ownership */
+
+    /* Exercise both sides of the cap without a 64 MiB allocation. */
+    CHECK(deflateInit(&z, Z_DEFAULT_COMPRESSION) == Z_OK);
+    z.next_out = packed;
+    z.avail_out = sizeof packed;
+    for(i = 0; i < 1024; ++i)
+    {
+        z.next_in = zeros;
+        z.avail_in = sizeof zeros;
+        if(deflate(&z, Z_NO_FLUSH) != Z_OK || z.avail_in)
+            break;
+    }
+    CHECK(i == 1024);
+    z.next_in = zeros;
+    z.avail_in = 1;
+    CHECK(deflate(&z, Z_FINISH) == Z_STREAM_END);
+    CHECK(!codec_gzip_create(ZLIB_UNCOMPRESS, &codec));
+    used = total = 0;
+    while(used < z.total_out)
+    {
+        n = sizeof out;
+        rc = codec->transform(codec, out, &n, (char *)packed + used, z.total_out - used);
+        if(rc < 0 || (!rc && !n))
+            break;
+        used += rc;
+        total += n;
+    }
+    CHECK(total == 64 * 1024 * 1024 && rc < 0 && n == 0);
+    codec_free(codec);
+    deflateEnd(&z);
+}
+#endif
+
 int main(void)
 {
     test_phase1_access();
@@ -3032,6 +3441,18 @@ int main(void)
     test_phase1_crypto();
     test_phase1_envelopes();
     test_phase1_keyproxy();
+#endif
+    test_phase2_request();
+    test_phase2_response();
+    test_phase2_storage();
+    test_phase2_json_date();
+    test_phase2_tempfiles();
+    test_phase2_io();
+#ifdef SSL_OPENSSL
+    test_phase2_ws_deadline();
+#endif
+#ifdef HAVE_LIBZ
+    test_phase2_gzip();
 #endif
     test_io_read_codecs();
     test_mime_map();

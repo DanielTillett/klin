@@ -20,6 +20,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <klin/md5.h>
 
 #ifdef _WIN32
@@ -56,6 +57,7 @@ typedef struct {
     size_t length, offset;
     int error;
     const char **lines;
+    int wr_timeout;
 } io_t;
 static ssize_t io_read(io_t *io, char *buf, size_t size)
 {
@@ -151,6 +153,71 @@ static void response_close_connection(response_t *rs)
 { (void)rs; ++conn_closed; }
 
 #include "regression_functions.inc"
+
+/* Force the Windows recv and no-va_copy paths on every test host. An
+ * already-due TLS alarm closes the descriptor before any TLS operation. */
+#define OS_WIN 1
+#define VA_COPY_UNAVAIL 1
+#define U_FREE(ptr) free(ptr)
+#define u_unused_args(x) (void)(x)
+#define warn(...) ((void)0)
+#define u_dbg(...) ((void)0)
+#define dbg_err_sif(c) dbg_err_if(c)
+#define nop_err_if(c) dbg_err_if(c)
+typedef struct { io_t io; int fd, flags, issock; } io_fd_t;
+typedef struct { io_t io; int fd; void *ssl; } io_ssl_t;
+enum { IO_FD_EOF_ON_CLOSE = 2, TIMERM_WAIT_READ = 1, SSL3_RT_MAX_PLAIN_LENGTH = 16384 };
+static io_ssl_t *alarm_target;
+static int tls_calls, recv_size;
+static int timerm_armed(void) { return alarm_target != NULL; }
+static int timerm_run(void) { alarm_target->fd = -1; return -1; }
+static int timerm_wait(int *fd, int mode) { (void)fd; (void)mode; return 0; }
+static int64_t timerm_deadline(int secs) { return secs; }
+static int io_ssl_retry(io_ssl_t *io, int rc, int64_t deadline)
+{ (void)io; (void)rc; (void)deadline; return -1; }
+static int ready_tls(void *ssl, const void *p, int n)
+{ (void)ssl; (void)p; ++tls_calls; return n; }
+#define SSL_read ready_tls
+#define SSL_write ready_tls
+#define recv(fd, buf, n, flags) (recv_size = (n))
+
+/* Simulate a small amount of progress in an oversized zlib buffer. */
+typedef unsigned int uInt;
+typedef unsigned char Bytef;
+typedef struct { const Bytef *next_in; Bytef *next_out; uInt avail_in, avail_out; } z_stream;
+typedef struct {
+    int action, err;
+    size_t remaining;
+    z_stream zstr;
+    int (*op)(z_stream *, int);
+} codec_gzip_t;
+typedef codec_gzip_t codec_t;
+enum { Z_OK, Z_STREAM_END, Z_DATA_ERROR = -3, Z_NO_FLUSH = 0, Z_FINISH = 4,
+    GZIP_COMPRESS = 0, GZIP_UNCOMPRESS, CODEC_FLUSH_COMPLETE = 0, CODEC_FLUSH_CHUNK };
+#define ZLIB_VERNUM 0x1200
+#define Z_NULL NULL
+static int clamped, empty_flush;
+static int fake_zlib(z_stream *z, int mode)
+{
+    if(mode == Z_FINISH)
+    {
+        empty_flush = !z->next_in && !z->avail_in && z->avail_out == UINT_MAX;
+        return Z_STREAM_END;
+    }
+    clamped = z->avail_in == UINT_MAX && z->avail_out == UINT_MAX;
+    z->avail_in -= 5;
+    z->avail_out -= 2;
+    return Z_OK;
+}
+
+static int test_vsnprintf(char *buf, size_t n, const char *fmt, va_list ap)
+{
+    return !strcmp(fmt, "INT_MAX") ? INT_MAX : vsnprintf(buf, n, fmt, ap);
+}
+#define vsnprintf test_vsnprintf
+#include "regression_io.inc"
+#undef vsnprintf
+#undef recv
 #undef read
 #undef close
 
@@ -260,7 +327,7 @@ static void test_hashes(void)
     char digest[MD5_DIGEST_BUFSZ];
     char binary[257];
     size_t i;
-    io_t io = {"abc", 3, 0, 0, NULL};
+    io_t io = {"abc", 3, 0, 0, NULL, 0};
     CHECK(u_md5io(&io, digest) == 0);
     CHECK(strcmp(digest, "900150983cd24fb0d6963f7d28e17f72") == 0);
     io.offset = 0; io.error = 1;
@@ -282,7 +349,7 @@ static void test_hashes(void)
 static void test_headers_and_seek(void)
 {
     const char *lines[] = {"X-A: one\r\n", "X-B: two\r\n", "\r\n", NULL};
-    io_t io = {NULL, 0, 0, 0, lines};
+    io_t io = {NULL, 0, 0, 0, lines, 0};
     header_t h = {NULL};
     io_mem_t mem = {0, 3};
     CHECK(header_load_ex(&h, &io, 0) == 0 && processed == 2);
@@ -328,7 +395,7 @@ static void test_headers_and_seek(void)
 static void test_file_supplier(void)
 {
     request_t rq = {NULL, 0};
-    io_t output = {NULL, 0, 0, 0, NULL};
+    io_t output = {0};
     response_t rs = {&output, 0};
     file_input.data = "abc"; file_input.length = 3;
     file_input.offset = 0; file_input.error = 0;
@@ -355,8 +422,44 @@ static void test_file_supplier(void)
     CHECK(fs_serve(&rq, &rs) == 0 && written == 0 && file_closed == 1);
 }
 
+static int format_to_test_io(io_t *io, const char *fmt, ...)
+{
+    va_list ap;
+    int rc;
+    va_start(ap, fmt);
+    rc = (int)io_vprintf(io, fmt, ap);
+    va_end(ap);
+    return rc;
+}
+
+static void test_platform_io(void)
+{
+    io_fd_t fd = {0};
+    io_ssl_t tls = {0};
+    codec_gzip_t gzip = {0};
+    size_t n = SIZE_MAX;
+    char buf[8];
+
+    written = 0;
+    CHECK(!format_to_test_io(&fd.io, "%03000d", 1) && written == 2047);
+    CHECK(format_to_test_io(&fd.io, "INT_MAX") < 0 && written == 2047);
+    fd.issock = 1;
+    CHECK(io_fd_read(&fd.io, buf, SIZE_MAX) == INT_MAX && recv_size == INT_MAX);
+    alarm_target = &tls;
+    tls.fd = 3;
+    CHECK(io_ssl_read(&tls.io, buf, 1) < 0 && tls.fd == -1 && !tls_calls);
+    tls.fd = 3;
+    CHECK(io_ssl_write(&tls.io, buf, 1) < 0 && tls.fd == -1 && !tls_calls);
+    alarm_target = NULL;
+    gzip.op = fake_zlib;
+    CHECK(gzip_transform(&gzip, buf, &n, "hello", SIZE_MAX) == 5 && clamped && n == 2);
+    n = SIZE_MAX;
+    CHECK(gzip_flush(&gzip, buf, &n) == CODEC_FLUSH_COMPLETE && empty_flush && !n);
+}
+
 int main(void)
 {
+    test_platform_io();
     test_search(); test_encodings(); test_lengths(); test_paths();
     test_hashes(); test_headers_and_seek(); test_file_supplier();
     printf("%d checks, %d failures\n", checks, failures);

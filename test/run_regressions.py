@@ -30,6 +30,15 @@ FUNCTIONS = {
     "src/libhttp/sup_fs.c": ["fs_copy", "fs_serve"],
 }
 
+# Exercise platform-specific paths and unusually large I/O counts with
+# test doubles, independently of the host's TLS, Winsock and zlib support.
+IO_FUNCTIONS = {
+    "src/libio/io.c": ["io_vprintf"],
+    "src/libio/iofd.c": ["io_fd_read"],
+    "src/libio/iossl.c": ["io_ssl_read", "io_ssl_write"],
+    "src/libcodec/gzip.c": ["gzip_output", "gzip_written", "gzip_transform", "gzip_flush"],
+}
+
 
 def extract(source, name):
     # In these sources function definitions and their final braces start in
@@ -58,6 +67,11 @@ def main():
             source = (ROOT / filename).read_text(encoding="utf-8")
             bodies.extend(extract(source, name) for name in names)
         (temp / "regression_functions.inc").write_text("\n\n".join(bodies), encoding="utf-8")
+        io_bodies = []
+        for filename, names in IO_FUNCTIONS.items():
+            source = (ROOT / filename).read_text(encoding="utf-8")
+            io_bodies.extend(extract(source, name) for name in names)
+        (temp / "regression_io.inc").write_text("\n\n".join(io_bodies), encoding="utf-8")
         executable = temp / ("regressions.exe" if os.name == "nt" else "regressions")
         command = shlex.split(args.cc, posix=os.name != "nt") + [
             "-std=c99", "-Wall", "-Wextra", "-Werror",

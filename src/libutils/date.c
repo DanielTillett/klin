@@ -9,6 +9,7 @@
 
 #include "klin_conf.h"
 #include <stdlib.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -48,6 +49,37 @@ static int month_idx(const char *mon)
     return -1;
 }
 
+/* Gregorian days from civil (Howard Hinnant). Treat March as the first
+ * month so leap day is last. No normalization or local timezone state. */
+static int utc_time(unsigned year, int month, unsigned day, unsigned hour,
+        unsigned min, unsigned sec, time_t *tp)
+{
+    static const unsigned mdays[] = { 31,28,31,30,31,30,31,31,30,31,30,31 };
+    unsigned leap, era, yoe, doy, doe;
+    int64_t seconds;
+    time_t result;
+
+    if(year == 0 || year > 9999 || month < 0 || month > 11 ||
+            hour > 23 || min > 59 || sec > 59)
+        return ~0;
+    leap = !(year % 4) && (year % 100 || !(year % 400));
+    if(!day || day > mdays[month] + (month == 1 && leap))
+        return ~0;
+
+    year -= month < 2;
+    era = year / 400;
+    yoe = year % 400;
+    doy = (153 * (month < 2 ? month + 10 : month - 2) + 2) / 5 + day - 1;
+    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    seconds = ((int64_t)era * 146097 + doe - 719468) * 86400 +
+        hour * 3600 + min * 60 + sec;
+    result = (time_t)seconds;
+    if((seconds < 0 && (time_t)-1 > 0) || (int64_t)result != seconds)
+        return ~0;
+    *tp = result;
+    return 0;
+}
+
 /**
  * \brief   Convert an asctime(3) string to \c time_t
  *
@@ -63,35 +95,18 @@ static int month_idx(const char *mon)
 int u_asctime_to_tt(const char *str, time_t *tp)
 {
     enum { BUFSZ = 64 };
-    char wday[BUFSZ], mon[BUFSZ];
-    unsigned int day, year, hour, min, sec;
-    struct tm tm;
-    int i;
+    char mon[4], year[5];
+    unsigned day, hour, min, sec, y;
+    int end = 0;
 
-    dbg_return_if (str == NULL, ~0);
-    dbg_return_if (tp == NULL, ~0);
-    dbg_return_if (strlen(str) >= BUFSZ, ~0);
-
-    dbg_err_if((i = sscanf(str, "%s %s %u %u:%u:%u %u", wday, 
-        mon, &day, &hour, &min, &sec, &year)) != 7);
-
-    memset(&tm, 0, sizeof(struct tm));
-
-    /* time */
-    tm.tm_sec = sec; tm.tm_min = min; tm.tm_hour = hour;
-
-    /* date */
-    tm.tm_mday = day; 
-    tm.tm_mon = month_idx(mon);
-    tm.tm_year = year - 1900;
-
-    dbg_err_if(tm.tm_mon < 0);
-
-    *tp = timegm(&tm);
-    
-    return 0;
-err:
-    return ~0;
+    dbg_return_if(!str || !tp || strlen(str) >= BUFSZ, ~0);
+    if(sscanf(str, "%*s %3s %2u %2u:%2u:%2u %4[0-9] %n",
+                mon, &day, &hour, &min, &sec, year, &end) != 6 || !end || str[end])
+        return ~0;
+    y = (unsigned)atoi(year);
+    if(strlen(year) != 4)
+        return ~0;
+    return utc_time(y, month_idx(mon), day, hour, min, sec, tp);
 }
 
 /**
@@ -109,41 +124,31 @@ err:
 int u_rfc850_to_tt(const char *str, time_t *tp)
 {
     enum { BUFSZ = 64 };
-    char wday[BUFSZ], mon[BUFSZ], tzone[BUFSZ];
-    unsigned int day, year, hour, min, sec;
-    struct tm tm;
-    int i;
-    char c;
+    char mon[4], year[5];
+    unsigned day, hour, min, sec, y;
+    int end = 0;
 
-    dbg_return_if (str == NULL, ~0);
-    dbg_return_if (tp == NULL, ~0);
-    dbg_return_if (strlen(str) >= BUFSZ, ~0);
-
-    dbg_err_if((i = sscanf(str, "%[^,], %u%c%[^-]%c%u %u:%u:%u %s", wday, 
-        &day, &c, mon, &c, &year, &hour, &min, &sec, tzone)) != 10);
-
-    memset(&tm, 0, sizeof(struct tm));
-
-    /* time */
-    tm.tm_sec = sec; tm.tm_min = min; tm.tm_hour = hour;
-
-    /* date */
-    tm.tm_mday = day; 
-    tm.tm_mon = month_idx(mon);
-    tm.tm_year = year - 1900;
-
-    dbg_err_if(tm.tm_mon < 0);
-
-#ifdef HAVE_TMZONE
-    /* time zone */
-    tm.tm_zone = tzone;
-#endif
-
-    *tp = timegm(&tm);
-
-    return 0;
-err:
-    return ~0;
+    dbg_return_if(!str || !tp || strlen(str) >= BUFSZ, ~0);
+    if(sscanf(str, "%*[^,], %2u-%3[^-]-%4[0-9] %2u:%2u:%2u GMT %n",
+                &day, mon, year, &hour, &min, &sec, &end) != 6 || !end || str[end])
+        return ~0;
+    y = (unsigned)atoi(year);
+    /* Obsolete HTTP dates use two digits. Pick the most recent year
+       with those digits at most 50 years in the future (RFC 9110). */
+    if(strlen(year) == 2)
+    {
+        time_t now = time(NULL);
+        struct tm *utc = gmtime(&now);
+        unsigned latest;
+        if(!utc)
+            return ~0;
+        latest = (unsigned)(utc->tm_year + 1900 + 50);
+        y += latest / 100 * 100;
+        if(y > latest)
+            y -= 100;
+    } else if(strlen(year) != 4)
+        return ~0;
+    return utc_time(y, month_idx(mon), day, hour, min, sec, tp);
 }
 
 /**
@@ -161,39 +166,18 @@ err:
 int u_rfc822_to_tt(const char *str, time_t *tp)
 {
     enum { BUFSZ = 64 };
-    char wday[BUFSZ], mon[BUFSZ], tzone[BUFSZ];
-    unsigned int day, year, hour, min, sec;
-    struct tm tm;
+    char mon[4], year[5];
+    unsigned day, hour, min, sec, y;
+    int end = 0;
 
-    dbg_return_if (str == NULL, ~0);
-    dbg_return_if (tp == NULL, ~0);
-    dbg_return_if (strlen(str) >= BUFSZ, ~0);
-
-    dbg_err_if(sscanf(str, "%[^,], %u %s %u %u:%u:%u %s", wday, 
-        &day, mon, &year, &hour, &min, &sec, tzone) != 8);
-
-    memset(&tm, 0, sizeof(struct tm));
-
-    /* time */
-    tm.tm_sec = sec; tm.tm_min = min; tm.tm_hour = hour;
-
-    /* date */
-    tm.tm_mday = day; 
-    tm.tm_mon = month_idx(mon);
-    tm.tm_year = year - 1900; 
-
-    dbg_err_if(tm.tm_mon < 0);
-
-#ifdef HAVE_TMZONE
-    /* time zone */
-    tm.tm_zone = tzone;
-#endif
-
-    *tp = timegm(&tm);
-
-    return 0;
-err:
-    return ~0;
+    dbg_return_if(!str || !tp || strlen(str) >= BUFSZ, ~0);
+    if(sscanf(str, "%*[^,], %2u %3s %4[0-9] %2u:%2u:%2u GMT %n",
+                &day, mon, year, &hour, &min, &sec, &end) != 6 || !end || str[end])
+        return ~0;
+    y = (unsigned)atoi(year);
+    if(strlen(year) != 4)
+        return ~0;
+    return utc_time(y, month_idx(mon), day, hour, min, sec, tp);
 }
 
 /**

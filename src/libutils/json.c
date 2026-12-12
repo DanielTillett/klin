@@ -15,6 +15,7 @@
 #include "klin_conf.h"
 #include <errno.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -408,11 +409,68 @@ err:
     return NULL;
 }
 
+/* Temporary index of decoded keys. Slots hold the insertion index plus
+ * one (zero is empty), so reallocating keys/items never invalidates it. */
+static size_t json_key_hash(const char *key, size_t len)
+{
+    uint32_t h = 2166136261u;
+    size_t i;
+
+    for(i = 0; i < len; ++i)
+        h = (h ^ (unsigned char)key[i]) * 16777619u;
+    return h;
+}
+
+static int json_check_key(json_parser_t *ps, const json_t *j,
+        const char *key, size_t klen, size_t **slots, size_t *cap)
+{
+    size_t i, pos;
+
+    if(j->n < 16)
+    {
+        for(i = 0; i < j->n; ++i)
+            if(j->klens[i] == klen && !memcmp(j->keys[i], key, klen))
+                goto duplicate;
+        return 0;
+    }
+
+    if(j->n >= *cap / 2)
+    {
+        /* n is a power of two at each growth. Keep the load at most 1/2. */
+        U_FREE(*slots);
+        if(j->n > SIZE_MAX / 4 / sizeof **slots ||
+                (*slots = u_zalloc(4 * j->n * sizeof **slots)) == NULL)
+            return json_fail(ps, "out of memory"), ~0;
+        *cap = 4 * j->n;
+        for(i = 0; i < j->n; ++i)
+        {
+            pos = json_key_hash(j->keys[i], j->klens[i]) & (*cap - 1);
+            while((*slots)[pos])
+                pos = (pos + 1) & (*cap - 1);
+            (*slots)[pos] = i + 1;
+        }
+    }
+
+    pos = json_key_hash(key, klen) & (*cap - 1);
+    while((*slots)[pos])
+    {
+        i = (*slots)[pos] - 1;
+        if(j->klens[i] == klen && !memcmp(j->keys[i], key, klen))
+            goto duplicate;
+        pos = (pos + 1) & (*cap - 1);
+    }
+    (*slots)[pos] = j->n + 1;
+    return 0;
+duplicate:
+    json_fail(ps, "duplicate key");
+    return ~0;
+}
+
 static json_t *json_parse_object(json_parser_t *ps, int depth)
 {
     json_t *j, *item;
     char *key = NULL;
-    size_t klen, i;
+    size_t klen, *slots = NULL, cap = 0;
 
     ps->p++;    /* '{' */
     if((j = json_new(JSON_OBJECT)) == NULL)
@@ -432,14 +490,9 @@ static json_t *json_parse_object(json_parser_t *ps, int depth)
             json_fail(ps, "expected a key");
             goto err;
         }
-        if(json_parse_string(ps, &key, &klen))
+        if(json_parse_string(ps, &key, &klen) ||
+                json_check_key(ps, j, key, klen, &slots, &cap))
             goto err;
-        for(i = 0; i < j->n; ++i)
-            if(j->klens[i] == klen && !memcmp(j->keys[i], key, klen))
-            {
-                json_fail(ps, "duplicate key");
-                goto err;
-            }
         json_ws(ps);
         if(ps->p >= ps->end || *ps->p != ':')
         {
@@ -465,12 +518,14 @@ static json_t *json_parse_object(json_parser_t *ps, int depth)
         if(ps->p < ps->end && *ps->p == '}')
         {
             ps->p++;
+            U_FREE(slots);
             return j;
         }
         json_fail(ps, "expected ',' or '}'");
         goto err;
     }
 err:
+    U_FREE(slots);
     U_FREE(key);
     json_free(j);
     return NULL;
