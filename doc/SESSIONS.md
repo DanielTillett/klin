@@ -17,7 +17,7 @@ session state at all.
 
 | | `memory` | `file` | `client` |
 |---|---|---|---|
-| Where the data lives | In klind's memory (the parent process under prefork) | One file per session in `file.path` (default a private `0700` per-UID directory under `$TMPDIR`/`/tmp` on Unix, or the system temporary path on Windows) | In the browser's cookies |
+| Where the data lives | In klind's memory (the parent process under prefork) | One file per session in `file.path` (default a private `0700` per-UID directory under `/tmp` on Unix, or the system temporary path on Windows) | In the browser's cookies |
 | Size limit | `memory.limit` bytes in total (default 16 MiB) and `memory.max_count` sessions (default 10,000; 0 for unbounded); under prefork each session must also fit one PPC message, 7,928 bytes serialised | None set by Klin | The sealed data travels hex-encoded in one cookie of at most 4,096 bytes, so roughly 2 KB serialised |
 | Encryption | Optional (`encrypt yes`: AES-256-GCM, key drawn at startup) | Optional, as for memory | Always: AES-256-GCM, which also authenticates the data |
 | Survives a restart | No | Yes, unless `encrypt` is on (the key is new each start) | No (the keys are drawn when klind starts) |
@@ -78,8 +78,8 @@ The iterative model keeps the sessions in its single process.
 ### File sessions
 
 Each session is stored under `file.path` (by default a private `0700`
-per-UID directory `$TMPDIR/klin-sess-<uid>` or `/tmp/klin-sess-<uid>` on
-Unix, checked for ownership and permissions) in a `0600` file named using
+per-UID directory `/tmp/klin-sess-<uid>` on Unix, checked for ownership
+and permissions) in a `0600` file named using
 the SHA-256 hash of the session id (so directory listings never expose
 bearer session ids), written via an exclusive temporary file and atomic
 rename, and opened with `O_NOFOLLOW` and regular-file/owner verification.
