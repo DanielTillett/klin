@@ -95,7 +95,7 @@ again:
 
 #ifdef OS_WIN
     if(ifd->issock)
-        c = recv(ifd->fd, buf, size, 0);
+        c = recv(ifd->fd, buf, (int) U_MIN(size, (size_t) INT_MAX), 0);
     else
 #endif
         c = read(ifd->fd, buf, size);
@@ -258,6 +258,10 @@ int io_fd_sendfile(io_t *out, int fd, off_t *left)
     deadline = timerm_deadline(out->wr_timeout);
     while(*left > 0)
     {
+        if(timerm_armed())
+            (void) timerm_run();
+        if(ifd->fd < 0)
+            return -1;
         n = sendfile(ifd->fd, fd, NULL, (size_t) U_MIN(*left, 0x7ffff000));
         if(n > 0)
         {

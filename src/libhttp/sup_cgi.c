@@ -98,6 +98,7 @@ static int cgi_script(http_t *h, request_t *rq, const char *fqn)
 {
     u_config_t *config, *sub, *base;
     const char *dir;
+    size_t dlen;
     int i, t;
 
     if(fqn == NULL)
@@ -127,7 +128,9 @@ static int cgi_script(http_t *h, request_t *rq, const char *fqn)
         dir += ++t;
 
         /* the first part of fqn must be equal to p and the file must be +x */
-        if(!strncmp(fqn, dir, strlen(dir)) && !access(fqn, X_OK))
+        dlen = strlen(dir);
+        if(dlen && !strncmp(fqn, dir, dlen) &&
+                (dir[dlen - 1] == '/' || fqn[dlen] == '/') && !access(fqn, X_OK))
             return 1; /* ok, fqn in in the dir_alias dir or in a subdir */
     }
 
@@ -828,6 +831,8 @@ static int cgi_merge_header(request_t *rq, response_t *rs, io_t *cgi_in)
     header_t staged = { 0 }, *head;
     field_t *field, *old;
     codec_t *filter = NULL;
+    const char *status;
+    int code = 0;
 
     TAILQ_INIT(&staged.fields);
     dbg_err_if((head = response_get_header(rs)) == NULL);
@@ -838,26 +843,39 @@ static int cgi_merge_header(request_t *rq, response_t *rs, io_t *cgi_in)
 
     /* Publish the script's fields only after the terminating blank line. */
     crit_err_if(header_load(&staged, cgi_in));
+    if((field = header_get_field(&staged, "Status")) != NULL)
+    {
+        status = field_get_value(field);
+        nop_err_if(header_count_field(&staged, "Status") != 1 || !status ||
+                status[0] < '1' || status[0] > '5' ||
+                status[1] < '0' || status[1] > '9' ||
+                status[2] < '0' || status[2] > '9' ||
+                (status[3] && status[3] != ' '));
+        code = (status[0] - '0') * 100 + (status[1] - '0') * 10 + status[2] - '0';
+        header_del_field(&staged, field);
+        field_free(field);
+    }
     while((field = TAILQ_FIRST(&staged.fields)) != NULL)
     {
-        if((old = header_get_field(head, field_get_name(field))) != NULL)
+        const char *name = field_get_name(field);
+        header_del_field(&staged, field);
+        if(!strcasecmp(name, "Transfer-Encoding"))
+        {
+            field_free(field);
+            continue;
+        }
+        if(strcasecmp(name, "Set-Cookie") &&
+                (old = header_get_field(head, name)) != NULL)
         {
             header_del_field(head, old);
             field_free(old);
         }
-        header_del_field(&staged, field);
         header_add_field(head, field);
     }
 
-    if((field = header_get_field(head, "Status")) != NULL &&
-            field_get_value(field))
-    {
-        response_set_status(rs, atoi(field_get_value(field)));
-
-        /* "Status" is for the server, not a header field to send */
-        dbg_err_if(header_del_field(head, field));
-        field_free(field);
-    } else if(header_get_field(head, "Location"))
+    if(code)
+        response_set_status(rs, code);
+    else if(header_get_field(head, "Location"))
         response_set_status(rs, HTTP_STATUS_MOVED_TEMPORARILY);
     else
         response_set_status(rs, HTTP_STATUS_OK);
@@ -1026,12 +1044,14 @@ static int cgi_serve(request_t *rq, response_t *rs)
     if(!strncmp(filename, "nph-", 4))
     {
         response_set_status(rs, HTTP_STATUS_OK);
+        response_close_connection(rs);
+        response_set_header_sent(rs);
         run.client = response_io(rs);
         cgi_relay(cgi_in, run.client);
     } else if(cgi_merge_header(rq, rs, cgi_in)) {
-        /* killed before it sent its header: 504, with no body */
-        dbg_err_if(!run.timed_out);
-        response_set_status(rs, HTTP_STATUS_GATEWAY_TIMEOUT);
+        /* Do not relay a body after an invalid or incomplete CGI header. */
+        response_set_status(rs, run.timed_out ? HTTP_STATUS_GATEWAY_TIMEOUT :
+                HTTP_STATUS_BAD_GATEWAY);
     } else {
         run.client = response_io(rs);
         cgi_relay(cgi_in, run.client);

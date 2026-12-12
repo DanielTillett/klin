@@ -11,6 +11,8 @@
 #include <klin/json.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdint.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
@@ -27,6 +29,10 @@
 #include <klin/timer.h>
 #include <klin/vhost.h>
 #include <klin/supplier.h>
+
+#ifndef SSIZE_MAX
+#define SSIZE_MAX (SIZE_MAX >> 1)
+#endif
 
 struct request_s
 {
@@ -889,39 +895,31 @@ err:
     return ~0;
 }
 
-static int request_parse_cookie(request_t *rq, field_t *field)
-{
-    enum { BUFSZ = 4096 }; /* cookie size limit */
-    char *pp, *tok, *src, buf[BUFSZ];
-
-    dbg_err_if (rq == NULL);
-    dbg_err_if (field == NULL);
-    
-    dbg_err_if(field_get_value(field) == NULL);
-
-    /* save a copy to tokenize it */
-    u_strlcpy(buf, field_get_value(field), sizeof buf);
-
-    /* foreach name=value pair... */
-    for(src = buf; (tok = strtok_r(src, " ;", &pp)) != NULL; src = NULL)
-        dbg_if(vars_add_urlvar(request_vars(rq, &rq->cookies), tok, NULL));
-
-    return 0;
-err:
-    return ~0;
-}
-
 static int request_parse_cookies(request_t *rq)
 {
+    enum { MAX_COOKIES = 256 };
     field_t *f;
+    size_t count = 0;
+    char *buf = NULL, *src, *tok, *pp;
 
-    dbg_err_if (rq == NULL);
+    dbg_err_if(rq == NULL);
 
     for(f = NULL; (f = header_next_field(rq->header, "cookie", f)) != NULL; )
-        dbg_err_if(request_parse_cookie(rq, f));
-
+    {
+        /* The header reader has already applied the configured line limit. */
+        const char *value = field_get_value(f);
+        dbg_err_if(!value || strlen(value) > rq->max_line);
+        dbg_err_if((buf = u_strdup(value)) == NULL);
+        for(src = buf; (tok = strtok_r(src, " ;\t", &pp)) != NULL; src = NULL)
+        {
+            nop_err_if(++count > MAX_COOKIES);
+            dbg_if(vars_add_urlvar(request_vars(rq, &rq->cookies), tok, NULL));
+        }
+        U_FREE(buf);
+    }
     return 0;
 err:
+    U_FREE(buf);
     return ~0;
 }
 
@@ -1110,43 +1108,51 @@ err:
 static int request_get_fieldparam(request_t *rq, const char *field_name, 
     const char *param_name, char *buf, size_t size)
 {
-    const char *param_value, *field_value, *p;
-    size_t pv_len;
+    const char *p, *start, *value;
+    size_t len, nlen = strlen(param_name);
+    int match;
 
-    dbg_err_if (rq == NULL);
-    dbg_err_if (field_name == NULL);
-    dbg_err_if (param_name == NULL);
-    dbg_err_if (buf == NULL);
-    dbg_err_if (size == 0);
+    dbg_err_if(!buf || !size);
+    dbg_err_if((p = header_get_field_value(rq->header, field_name)) == NULL);
 
-    field_value = header_get_field_value(rq->header, field_name);
-    dbg_err_if(field_value == NULL);
-
-    /* look for param name=value pair */
-    param_value = u_stristr(field_value, param_name);
-    dbg_err_if(param_value == NULL);
-
-    /* skip param name */
-    param_value += strlen(param_name);
-
-    /* first char must be an equal sign */
-    dbg_err_if(*param_value++ != '=');
-
-    /* a param value ends on the first ';', space or at the end of string */
-    for(p = param_value; ; ++p)
-        if(*p == '\0' || *p == ';' || isspace((unsigned char) *p))
-            break; /* end of param value */
-
-    /* param value len */
-    pv_len = p - param_value;
-
-    /* boundary check */
-    dbg_err_if(pv_len + 1 > size); 
-
-    /* copy out the param value */
-    (void) u_strlcpy(buf, param_value, pv_len + 1);
-
-    return 0;
+    /* Walk whole parameters, including unknown quoted values, so a name
+       inside another name or inside a quoted string cannot match. */
+    while(*p)
+    {
+        p += strspn(p, "; \t");
+        start = p;
+        p += strcspn(p, "=; \t");
+        match = (size_t)(p - start) == nlen && !strncasecmp(start, param_name, nlen);
+        p += strspn(p, " \t");
+        if(*p != '=')
+            continue;
+        ++p;
+        p += strspn(p, " \t");
+        if(*p == '"')
+        {
+            value = ++p;
+            while(*p && *p != '"')
+            {
+                if(*p == '\\' && p[1])
+                    ++p;
+                ++p;
+            }
+            nop_err_if(*p != '"');
+            len = (size_t)(p++ - value);
+            nop_err_if(*p && !strchr("; \t", *p));
+        } else {
+            value = p;
+            len = strcspn(p, "; \t");
+            p += len;
+        }
+        if(match)
+        {
+            nop_err_if(len >= size);
+            memcpy(buf, value, len);
+            buf[len] = '\0';
+            return 0;
+        }
+    }
 err:
     return ~0;
 }
@@ -1264,52 +1270,48 @@ err:
     return ~0;
 }
 
-/* 
- * Read from io until obuf is full or until stop_at string is found.
- *
- * Returns the number of bytes written to obuf 
- */
-static ssize_t read_until(io_t *io, const char *stop_at, char *obuf, 
-    size_t size, int *found)
+enum { BOUNDARY_BUFSZ = 128 };
+
+/* Carry the matched prefix into the next buffer. Only bytes that cannot
+ * belong to a boundary may be released to the field or upload writer. */
+static ssize_t read_until(io_t *io, const char *stop_at, char *obuf,
+        size_t size, int *found, size_t *pending)
 {
-    char *dst = obuf;
-    const char *ptr = stop_at, *end = stop_at + strlen(stop_at);
-    int rc;
-    size_t slen = strlen(stop_at);
+    size_t prefix[BOUNDARY_BUFSZ] = { 0 };
+    size_t i, k, len = strlen(stop_at), used = *pending;
 
-    dbg_err_if(size < slen); /* stop_at can't be bigger then the output buf */
+    dbg_err_if(!len || len > BOUNDARY_BUFSZ || size <= len);
 
-    for(*found = 0; *found == 0; )
+    /* KMP failure links: a mismatch can leave a shorter matching suffix. */
+    for(i = 1, k = 0; i < len; ++i)
     {
-        /* at all times the output buffer must be big enough to contain the 
-         * boundary string so everytime we meet the first char of the boundary 
-         * we check the avail size of the output buffer and return if the 
-         * whole boundary doesn't fit into it (read_until will be called 
-         * again with an empty output buffer) */
-        if(ptr == stop_at && size < slen + 1)
-            break;
-
-        rc = io_read(io, dst, 1);
-        dbg_err_if(rc < 0);
-
-        if(rc == 0)
-            break; /* eof */
-
-        if(*ptr != *dst)
-            ptr = stop_at;
-
-        if(*ptr == *dst && ++ptr == end)
-            *found = 1;
-
-        dst++;
-        size--;
+        while(k && stop_at[i] != stop_at[k])
+            k = prefix[k - 1];
+        if(stop_at[i] == stop_at[k])
+            ++k;
+        prefix[i] = k;
     }
 
-    return dst - obuf;
+    memcpy(obuf, stop_at, used);
+    k = used;
+    while(used < size)
+    {
+        char c;
+        nop_err_if(io_read(io, &c, 1) != 1);
+        obuf[used++] = c;
+        while(k && c != stop_at[k])
+            k = prefix[k - 1];
+        if(c == stop_at[k] && ++k == len)
+        {
+            *found = 1;
+            return (ssize_t)used;
+        }
+    }
+    *pending = k;
+    return (ssize_t)(used - k);
 err:
     return -1;
 }
-
 
 /**
  * \ingroup request
@@ -1501,7 +1503,7 @@ static ssize_t request_read_until_boundary(request_t *rq, io_t *io,
 {
     u_buf_t *ubuf = NULL;
     int found;
-    size_t bound_len, trb;
+    size_t bound_len, trb, pending = 0;
     ssize_t rc;
 
     /* shortcut */
@@ -1511,7 +1513,7 @@ static ssize_t request_read_until_boundary(request_t *rq, io_t *io,
 
     for(found = 0; !found; /* nothing */)
     {
-        rc = read_until(io, boundary, buf, size, &found);
+        rc = read_until(io, boundary, buf, size, &found, &pending);
         dbg_err_if(rc <= 0); /* on error or eof exit */
 
         /* write all but the last bound_len + 2 (\r\n) bytes */
@@ -1567,7 +1569,7 @@ static int request_save_upload(request_t *rq, io_t *io, const char *boundary,
     io_t *tmpio = NULL;
     const char *mime_type = header_get_field_value(h, "Content-Type");
     char buf[MULTIPART_BUFSZ];
-    size_t bound_len = strlen(boundary);
+    size_t bound_len = strlen(boundary), pending = 0;
     int found;
     ssize_t rc;
 
@@ -1580,7 +1582,7 @@ static int request_save_upload(request_t *rq, io_t *io, const char *boundary,
 
     for(found = 0; !found; /* nothing */)
     {
-        rc = read_until(io, boundary, buf, sizeof(buf), &found);
+        rc = read_until(io, boundary, buf, sizeof(buf), &found, &pending);
         dbg_err_if(rc <= 0); /* on error or eof exit */
 
         /* write all but the last bound_len bytes (i.e. the boundary) */
@@ -1706,13 +1708,14 @@ static int request_parse_multipart_chunk(request_t *rq, io_t *io,
         dbg_err_if(request_save_field(rq, io, boundary, name, has_filename));
 
     /* will read "\r\n" for not-ending boundaries, "--" otherwise */
-    dbg_err_if(io_read(io, buf, 2) <= 0);
+    dbg_err_if(io_read(io, buf, 2) != 2);
 
     if(strncmp(buf, "--", 2) == 0)
     {
         *eof = 1; /* end of MIME stuff */
         request_skip_epilogue(rq, io);
-    }
+    } else
+        nop_err_if(memcmp(buf, "\r\n", 2));
 
     header_free(h);
 
@@ -1725,9 +1728,10 @@ err:
 
 static int request_parse_multipart_data(request_t *rq)
 {
-    enum { BOUNDARY_BUFSZ = 128, BUFSZ = 1024 }; 
+    enum { BUFSZ = 1024 };
     char boundary[BOUNDARY_BUFSZ], nl_boundary[BOUNDARY_BUFSZ], buf[BUFSZ];
     int eof, rc;
+    size_t len;
 
     /* boundary lines must start with -- */
     strcpy(boundary, "--");
@@ -1735,14 +1739,22 @@ static int request_parse_multipart_data(request_t *rq)
     dbg_err_if(request_get_fieldparam(rq, "Content-Type", "boundary",
         boundary + 2, BOUNDARY_BUFSZ - 2));
 
-    dbg_err_if(strlen(boundary) == 0);
+    dbg_err_if(boundary[2] == '\0');
+    len = strlen(boundary);
 
     /* skip the MIME preamble (usually not used in HTTP) */
     for(;;)
     {
         dbg_err_if((rc = io_gets(rq->io, buf, BUFSZ)) <= 0);
-        if(!strncmp(buf, boundary, strlen(boundary)))
-            break; /* boundary found */
+        if(strncmp(buf, boundary, len))
+            continue;
+        if(!strcmp(buf + len, "--\r\n") || !strcmp(buf + len, "--"))
+        {
+            request_skip_epilogue(rq, rq->io);
+            return 0;   /* no parts */
+        }
+        if(!strcmp(buf + len, "\r\n"))
+            break;
     }
 
     /* nl_boundary will contain: "\r\n--" + boundary */
@@ -1885,6 +1897,29 @@ void request_get_sup_info(request_t *rq, supplier_t **psup, void **phandle,
     return;
 }
 
+/* A single authority, with an optional numeric port outside any brackets. */
+static int request_valid_host(const char *host)
+{
+    const char *end;
+
+    if(!host || !*host || strlen(host) > 263 || strpbrk(host, " \t,/@?#\\"))
+        return 0;
+    if(*host == '[')
+    {
+        end = strchr(host, ']');
+        if(!end || end == host + 1 || strchr(host + 1, '['))
+            return 0;
+        ++end;
+    } else {
+        if(strpbrk(host, "[]") || *host == ':')
+            return 0;
+        end = host + strcspn(host, ":");
+    }
+    if(!*end)
+        return 1;
+    return *end == ':' && end[1] && !end[1 + strspn(end + 1, "0123456789")];
+}
+
 /*
  * Parse request object \p rq.
  *
@@ -1898,10 +1933,10 @@ int request_parse_header(request_t *rq,
         int (*is_valid_uri)(void*, const char *, size_t),
         void* arg)
 {
-    const char WP[] = " \t\r\n";
-    char ln[REQUEST_LINE_MAX + 2], *pp, *method, *uri, *proto;
+    char ln[REQUEST_LINE_MAX + 2], *uri, *proto;
+    ssize_t n;
     talarm_t *al = NULL;
-    size_t lengths = 0, codings = 0, start;
+    size_t lengths = 0, codings = 0, hosts = 0, start;
     field_t *field;
     int status;
 
@@ -1920,34 +1955,36 @@ int request_parse_header(request_t *rq,
 
     if(!rq->cgi)
     {
+        ssize_t i;
         /* cp the first line */
-        if(io_gets(rq->io, ln, sizeof ln) <= 0)
+        if((n = io_gets(rq->io, ln, sizeof ln)) <= 0)
         {
             /* closed (or timed out) before sending anything */
             rq->conn_closed = (rq->io->rtot == start);
             goto err;
         }
-        if(strchr(ln, '\n') == NULL)
+        if(n > REQUEST_LINE_MAX)
         {
-            /* too long, or the client stopped in the middle of it */
-            if(strlen(ln) > REQUEST_LINE_MAX)
-                rq->parse_status = HTTP_STATUS_URI_TOO_LONG;
+            rq->parse_status = HTTP_STATUS_URI_TOO_LONG;
             goto err;
         }
 
-        /* save the verbatim request line */
+        /* RFC 9112: method SP request-target SP HTTP-version CRLF. Use
+           the byte count so an embedded NUL cannot hide a suffix. */
+        rq->parse_status = HTTP_STATUS_BAD_REQUEST;
+        nop_err_if(n < 2 || ln[n - 2] != '\r' || ln[n - 1] != '\n');
+        ln[n - 2] = '\0';
+        for(i = 0; i < n - 2; ++i)
+            nop_err_if((unsigned char)ln[i] < 0x20 || ln[i] == 0x7f);
         dbg_err_if(request_set_client_request(rq, ln));
-
-        method = strtok_r(ln, WP, &pp); 
-        dbg_err_if(!method || request_set_method(rq, method));
-
-        uri = strtok_r(NULL, WP, &pp);
-        dbg_err_if(!uri || request_set_uri(rq, uri, is_valid_uri, arg));
-
-        /* HTTP/0.9 not supported yet */ 
-        proto = strtok_r(NULL, WP, &pp);
-        dbg_err_if(!proto || request_set_proto(rq, proto)); 
-        dbg_err_if(strtok_r(NULL, WP, &pp) != NULL);
+        nop_err_if((uri = strchr(ln, ' ')) == NULL || uri == ln);
+        *uri++ = '\0';
+        nop_err_if((proto = strchr(uri, ' ')) == NULL || proto == uri);
+        *proto++ = '\0';
+        nop_err_if(request_set_method(rq, ln));
+        dbg_err_if(request_set_uri(rq, uri, is_valid_uri, arg));
+        /* request_set_uri clears the previous protocol too. */
+        nop_err_if(request_set_proto(rq, proto));
 
         if(header_load_request(rq->header, rq->io, rq->max_fields,
                     rq->max_line, rq->max_header, &status))
@@ -1970,7 +2007,12 @@ int request_parse_header(request_t *rq,
             ++lengths;
         else if (!strcasecmp(field_get_name(field), "Transfer-Encoding"))
             ++codings;
+        else if (!strcasecmp(field_get_name(field), "Host"))
+        {
+            nop_err_if(++hosts > 1 || !request_valid_host(field_get_value(field)));
+        }
     }
+    nop_err_if(!hosts && rq->protocol && !strcmp(rq->protocol, "HTTP/1.1"));
     nop_err_if(lengths > 1 || (codings && lengths));
     if (codings)
     {
@@ -2003,6 +2045,8 @@ int request_parse_header(request_t *rq,
     /* the body (if any) starts here; reading it (parsers, pages, CGIs) can
        never go past its end, into the next request on the connection */
     rq->hdr_end = rq->io->rtot;
+    nop_err_if(rq->content_length > (size_t)SSIZE_MAX ||
+            rq->hdr_end > (size_t)SSIZE_MAX - rq->content_length);
     io_set_read_limit(rq->io, (ssize_t) (rq->hdr_end + rq->content_length));
 
     return 0;

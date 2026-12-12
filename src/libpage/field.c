@@ -41,8 +41,11 @@ static int field_in_buf(field_t *f, const char *p)
 int field_store(field_t *f, const char *name, size_t nlen,
         const char *value, size_t vlen)
 {
-    size_t need = nlen + vlen + 2;
+    size_t need;
     char *buf = f->buf;
+
+    dbg_err_if(nlen > SIZE_MAX - 2 || vlen > SIZE_MAX - 2 - nlen);
+    need = nlen + vlen + 2;
 
     /* a new buffer if too small or if the new text comes from this one */
     if(need > f->bufsz || field_in_buf(f, name) || field_in_buf(f, value))
@@ -248,6 +251,16 @@ int field_free(field_t *f)
 {
     if(f)
     {
+        if(f->name && (!strcasecmp(f->name, "Authorization") ||
+                !strcasecmp(f->name, "Proxy-Authorization") ||
+                !strcasecmp(f->name, "Cookie") || !strcasecmp(f->name, "Set-Cookie")))
+        {
+            volatile char *p = f->buf;
+            size_t n = f->bufsz;
+            while(n--)
+                *p++ = 0;
+        }
+
         /* keep it for the next field_create() if its buffer is small */
         if(field_ncached < FIELD_CACHE_MAX && f->bufsz <= FIELD_BUF_KEEP &&
                 f->params == NULL)

@@ -497,7 +497,7 @@ err:
 
 static int supemb_serve_dynamic(request_t *rq, response_t *rs, embpage_t *e)
 {
-    dypage_args_t args;
+    dypage_args_t args = { 0 };
 
     args.rq = rq;
     args.rs = rs;

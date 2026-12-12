@@ -8,10 +8,7 @@
  */
 
 #include "klin_conf.h"
-#include <u/libu.h>
-/* LibU's u/missing.h leaves out mkstemps(3), which it supplies where the
-   system has none (Windows) */
-#include <u/missing/mkstemps.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <time.h>
@@ -55,8 +52,11 @@ enum { LF = 0xA, CR = 0xD };
 int klin_b64_decode(const char *in, size_t len, unsigned char *out,
         size_t *outlen)
 {
-    size_t i, pad = 0, n;
+    static const char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t i, pad = 0, n, capacity;
     unsigned char c, *tmp = NULL;
+    int rc = ~0;
 
     dbg_return_if (in == NULL || out == NULL || outlen == NULL, ~0);
 
@@ -73,21 +73,32 @@ int klin_b64_decode(const char *in, size_t len, unsigned char *out,
     }
     if(pad > 2)
         return ~0;
+    if(pad)
+    {
+        /* The last sextet has four unused bits for ==, two for =. */
+        const char *last = strchr(alphabet, in[len - pad - 1]);
+        if(!last || ((last - alphabet) & (pad == 2 ? 15 : 3)))
+            return ~0;
+    }
 
     /* every group written whole */
-    n = len / 4 * 3;
+    capacity = n = len / 4 * 3;
     if(n - pad > *outlen || (tmp = u_malloc(n)) == NULL)
         return ~0;
-    if(u_b64_decode(in, len, tmp, &n) || n > *outlen)
+    if(!u_b64_decode(in, len, tmp, &n) && n <= *outlen)
     {
-        u_free(tmp);
-        return ~0;
+        memcpy(out, tmp, n);
+        *outlen = n;
+        rc = 0;
     }
-    memcpy(out, tmp, n);
-    *outlen = n;
+#ifdef SSL_ON
+    kc_cleanse(tmp, capacity);
+#else
+    for(i = 0; i < capacity; ++i)
+        ((volatile unsigned char *)tmp)[i] = 0;
+#endif
     u_free(tmp);
-
-    return 0;
+    return rc;
 }
 
 /* Fail closed if the operating system cannot supply cryptographic entropy. */
@@ -349,6 +360,8 @@ int u_foreach_dir_item(const char *path, unsigned int mask,
 
     return 0;
 err:
+    if(dir)
+        closedir(dir);
     return ~0;
 }
 
@@ -933,10 +946,11 @@ err:
  */
 int u_tmpfile_open (const char *tmpdir, io_t **pio)
 {
-    int fd = -1;
-    unsigned int i;
-    char tmpf[U_FILENAME_MAX];
-    const char *pfx = "klind_tmp_";
+    int fd = -1, flags = O_CREAT | O_EXCL | O_RDWR;
+    size_t i, attempt;
+    io_t *io = NULL;
+    unsigned char random[16];
+    char tmpf[U_FILENAME_MAX], suffix[2 * sizeof random + 1];
     /* Mimic tempnam(3) directory search for backwards compatibility. */
     const char *dirs[] = {
         tmpdir,
@@ -948,32 +962,52 @@ int u_tmpfile_open (const char *tmpdir, io_t **pio)
 
     dbg_return_if (pio == NULL, ~0);
 
-    for (i = 0; i < (sizeof(dirs) / sizeof(char *)); i++)
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#elif defined(OS_WIN)
+    flags |= _O_NOINHERIT;
+#endif
+#ifdef O_BINARY
+    flags |= O_BINARY;
+#endif
+
+    for(i = 0; i < (tmpdir ? 1 : sizeof dirs / sizeof dirs[0]); ++i)
     {
-        if (dirs[i])
+        if(!dirs[i] || !*dirs[i])
+            continue;
+        for(attempt = 0; attempt < 16; ++attempt)
         {
-            /* Do the template for the temporary file name. */
-            if (u_path_snprintf(tmpf, sizeof tmpf, U_PATH_SEPARATOR, 
-                        "%s/%sXXXXXXXXXX", dirs[i], pfx))
-                continue;
-
-            /* Try to create it in the file system. */
-            if ((fd = mkstemps(tmpf, 0)) == -1)
-                continue;
-
-            /* Abort on any error subsequent to file creation. */
-            dbg_err_if (io_fd_create(fd, IO_FD_CLOSE, pio));
-            dbg_err_if (io_name_set(*pio, tmpf));
-
+            dbg_err_if(u_random_bytes(random, sizeof random));
+            dbg_err_if(u_hexncpy_s(suffix, sizeof suffix, (const char *)random,
+                        sizeof random, HEXCPY_ENCODE) < 0);
+            if(u_path_snprintf(tmpf, sizeof tmpf, U_PATH_SEPARATOR,
+                        "%s/klind_tmp_%s", dirs[i], suffix))
+                break;
+            if((fd = open(tmpf, flags, 0600)) < 0)
+            {
+                if(errno == EEXIST)
+                    continue;
+                break;
+            }
+#if !defined(O_CLOEXEC) && !defined(OS_WIN)
+            dbg_err_sif(fcntl(fd, F_SETFD, FD_CLOEXEC) < 0);
+#endif
+            dbg_err_if(io_fd_create(fd, IO_FD_CLOSE, &io));
+            dbg_err_if(io_name_set(io, tmpf));
+            *pio = io;
             return 0;
         }
     }
 
-    /* Loop exhausted, bail out. */
-
 err:
-    if (fd != -1)
-        (void) close(fd);
+    if(fd != -1)
+    {
+        if(io)
+            io_free(io);
+        else
+            (void) close(fd);
+        (void) unlink(tmpf);
+    }
 
     return ~0;
 }

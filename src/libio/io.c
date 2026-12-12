@@ -8,6 +8,7 @@
  */
 
 #include "klin_conf.h"
+#include <limits.h>
 #include <string.h>
 #include <unistd.h>
 #include <u/libu.h>
@@ -665,23 +666,24 @@ ssize_t io_vprintf(io_t *io, const char *fmt, va_list ap)
 
     /* build the message to print */
     sz = vsnprintf(buf, BUFSZ, fmt, ap);
+    dbg_err_if(sz < 0 || sz == INT_MAX);
 
     if(sz >= BUFSZ)
     {   
 #ifndef VA_COPY_UNAVAIL
         /* stack buffer too small, alloc a bigger one on the heap */
-        bbuf = (char*)u_malloc(++sz);
+        bbuf = u_malloc((size_t)sz + 1);
         dbg_err_if(bbuf == NULL);
 
         /* use apcpy in case ap has been consumed by previous vsnprintf */
-        if((sz = vsnprintf(bbuf, sz, fmt, apcpy)) > 0)
-            dbg_err_if(io_write(io, bbuf, sz) < 0);
+        dbg_err_if(vsnprintf(bbuf, (size_t)sz + 1, fmt, apcpy) != sz);
+        dbg_err_if(io_write(io, bbuf, sz) < 0);
 
         U_FREE(bbuf);
 #else
         /* push out all we can (sz-BUFSZ+1 bytes will be lost) */
         warn("last %d byte(s) could not be written out", sz - BUFSZ + 1);
-        dbg_err_if(io_write(io, buf, BUFSZ) < 0);
+        dbg_err_if(io_write(io, buf, BUFSZ - 1) < 0);
 #endif
     } else if(sz > 0) {
         dbg_err_if(io_write(io, buf, sz) < 0);
@@ -692,6 +694,7 @@ ssize_t io_vprintf(io_t *io, const char *fmt, va_list ap)
 #endif
     return 0;
 err:
+    U_FREE(bbuf);
 #if !defined(VA_LIST_BY_VALUE) && !defined(VA_COPY_UNAVAIL)
     va_end(apcpy);
 #endif
@@ -950,6 +953,8 @@ ssize_t io_get_until(io_t *io, char stop_at, char *buf, size_t size)
                 io->rtot += io->rcount;
                 io->rcount = 0;
                 io->roff = 0;
+                if(size == 0)
+                    break;
                 dbg_err_if((c = io_underflow(io)) < 0);
                 if(c == 0)
                     break;

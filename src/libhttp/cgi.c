@@ -17,10 +17,10 @@ int cgi_set_request(request_t *rq)
 {
     char *ev;
 
+    dbg_err_if (rq == NULL);
+
     /* clear uri-related request fields */
     request_clear_uri(rq);
-
-    dbg_err_if (rq == NULL);
 
     /* dbg_err_if(request_set_filename(rq, getenv("SCRIPT_NAME"))); */
 

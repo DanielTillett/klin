@@ -8,6 +8,7 @@
  */
 
 #include "klin_conf.h"
+#include <stddef.h>
 #include <sys/types.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -15,6 +16,7 @@
 #ifdef OS_UNIX
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #endif
 #ifdef SSL_ON
 #endif 
@@ -195,7 +197,7 @@ err:
 vhost_t* http_get_vhost(http_t *h, request_t *rq)
 {
     const char *host;
-    char *p, hostcp[128];
+    char *p, hostcp[264];
     vhost_t *vh = NULL;
 
     dbg_err_if (h == NULL);
@@ -204,13 +206,19 @@ vhost_t* http_get_vhost(http_t *h, request_t *rq)
     if((vh = request_get_vhost(rq)) != NULL)
         return vh; /* cached */
 
-    if((host = request_get_field_value(rq, "Host")) != NULL)
+    if((host = request_get_field_value(rq, "Host")) != NULL &&
+            !u_strlcpy(hostcp, host, sizeof hostcp))
     {
-        dbg_err_if(u_strlcpy(hostcp, host, sizeof(hostcp)));
-
-        /* remove :port part */   
-        if((p = strrchr(hostcp, ':')) != NULL)
-            *p = 0;
+        /* A colon inside a bracketed IPv6 literal is part of the host. */
+        if(hostcp[0] == '[')
+        {
+            if((p = strchr(hostcp, ']')) != NULL && p[1] == ':')
+                p[1] = '\0';
+        } else if((p = strrchr(hostcp, ':')) != NULL)
+            *p = '\0';
+        p = hostcp + strlen(hostcp);
+        if(p > hostcp && p[-1] == '.')
+            p[-1] = '\0';
 
         vh = vhost_list_get(h->vhosts, hostcp);
     }
@@ -594,10 +602,10 @@ static int http_print_error_page(http_t *h, request_t *rq, response_t *rs,
     int http_status)
 {
     enum { BUFSZ = 64 };
-    const char *err_page;
+    const char *err_page, *uri, *signature;
     char s[URI_MAX], *sp = NULL;
     char buf[BUFSZ], *pp = NULL;
-    char page[URI_MAX + 512];
+    char sig[512], page[sizeof s + sizeof sig + 512];
     vhost_t *vhost;
     size_t len;
     int n;
@@ -654,18 +662,23 @@ static int http_print_error_page(http_t *h, request_t *rq, response_t *rs,
     /* be sure that the status code is properly set */
     response_set_status(rs, http_status);
 
-    /* format the default error page (truncated if the URI is too long) so
-       its length can be sent and the connection kept open */
+    /* Never fall back to unescaped text if the expanded value won't fit. */
+    uri = request_get_uri(rq);
+    signature = vhost && vhost->server_sig ? vhost->server_sig : "Klin";
+    if(!uri || u_htmlncpy_s(s, sizeof s, uri, strlen(uri), HTMLCPY_ENCODE) < 0)
+        s[0] = '\0';
+    if(u_htmlncpy_s(sig, sizeof sig, signature, strlen(signature),
+                HTMLCPY_ENCODE) < 0)
+        strcpy(sig, "Klin");
+
     n = snprintf(page, sizeof page,
         "<!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML 2.0//EN\">"
         "<html><head><title>%d %s</title></head>\n"
         "<body><h1>%s</h1><p>URL: %s</p><hr>"
-        "<address>Klin/%s web server</address>"
+        "<address>%s web server</address>"
         "</body></html>",
         http_status, http_get_status_desc(http_status),
-        http_get_status_desc(http_status),
-        (request_get_uri(rq) ? request_get_uri(rq) : ""),
-        KLIN_VERSION);
+        http_get_status_desc(http_status), s, sig);
     dbg_err_if(n < 0);
     len = U_MIN((size_t) n, sizeof page - 1);
 
@@ -690,6 +703,32 @@ typedef struct http_conn_addr_s
     char local[128];
     char peer[128];
 } http_conn_addr_t;
+
+static int http_format_addr(struct sockaddr_storage *ss, socklen_t slen,
+        char *dst, size_t size)
+{
+#ifdef OS_UNIX
+    if(ss->ss_family == AF_UNIX)
+    {
+        const struct sockaddr_un *un = (const struct sockaddr_un *) ss;
+        size_t off = offsetof(struct sockaddr_un, sun_path);
+        size_t len = slen > off ? U_MIN(slen - off, sizeof un->sun_path) : 0;
+        size_t abstract = len && !un->sun_path[0];
+        size_t n = strnlen(un->sun_path + abstract, len - abstract);
+
+        if(n + abstract >= size)
+            return ~0;
+        if(abstract)
+            dst[0] = '@';
+        memcpy(dst + abstract, un->sun_path + abstract, n);
+        dst[n + abstract] = '\0';
+        return 0;
+    }
+#else
+    u_unused_args(slen);
+#endif
+    return u_sa_ntop((struct sockaddr *) ss, dst, size) == NULL;
+}
 
 static int http_get_conn_addr(int fd, int cgi, http_conn_addr_t *ca)
 {
@@ -723,15 +762,15 @@ static int http_get_conn_addr(int fd, int cgi, http_conn_addr_t *ca)
         slen = sizeof ss;
 
         /* set local addr */
+        memset(&ss, 0, sizeof ss);
         dbg_err_if(getsockname(fd, (struct sockaddr *) &ss, &slen) == -1);
-        dbg_err_if(u_sa_ntop((struct sockaddr *) &ss, ca->local,
-                    sizeof ca->local) == NULL);
+        dbg_err_if(http_format_addr(&ss, slen, ca->local, sizeof ca->local));
 
         /* set peer addr */
+        memset(&ss, 0, sizeof ss);
         slen = sizeof ss;
         dbg_err_if(getpeername(fd, (struct sockaddr *) &ss, &slen) == -1);
-        dbg_err_if(u_sa_ntop((struct sockaddr *) &ss, ca->peer,
-                    sizeof ca->peer) == NULL);
+        dbg_err_if(http_format_addr(&ss, slen, ca->peer, sizeof ca->peer));
     }
 
     return 0;
@@ -821,30 +860,58 @@ err:
     return ~0;
 }
 
+/* The normalized filename and path info have already been URL-decoded.
+ * Quote reserved delimiters again so they stay in the path in Location. */
+static int http_append_path(char *dst, size_t size, const char *path)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t n = strlen(dst);
+
+    for(; *path; ++path)
+    {
+        unsigned char c = (unsigned char)*path;
+        if((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || strchr("/-._~!$&'()*+,;=:@", c))
+        {
+            if(size - n <= 1)
+                return ~0;
+            dst[n++] = (char)c;
+        } else {
+            if(size - n <= 3)
+                return ~0;
+            dst[n++] = '%';
+            dst[n++] = hex[c >> 4];
+            dst[n++] = hex[c & 15];
+        }
+    }
+    dst[n] = '\0';
+    return 0;
+}
+
 /* a 404 for "/dir" when "/dir/" has an index page: redirect there (with
  * the path info and query string); return 0 if the redirect was set */
 static int http_redirect_dir(http_t *h, request_t *rq, response_t *rs)
 {
     char nuri[URI_MAX];
-    const char *uri;
+    const char *path = request_get_filename(rq), *info = request_get_path_info(rq);
+    const char *query = request_get_query_string(rq);
 
-    nop_err_if((uri = request_get_uri(rq)) == NULL || *uri == '\0' ||
-            uri[strlen(uri) - 1] == '/');
-    nop_err_if(http_set_index_request(h, rq));
-
-    (void) u_strlcpy(nuri, uri, sizeof(nuri));
-    (void) u_strlcat(nuri, "/", sizeof(nuri));
-
-    if(request_get_path_info(rq))
-        (void) u_strlcat(nuri, request_get_path_info(rq), sizeof(nuri));
-
-    if(request_get_query_string(rq))
+    /* Copy the normalized path before index lookup replaces the filename. */
+    nop_err_if(!path || !*path || path[strlen(path) - 1] == '/');
+    path += strspn(path, "/");
+    nop_err_if(u_strlcpy(nuri, "/", sizeof nuri) ||
+            http_append_path(nuri, sizeof nuri, path) ||
+            u_strlcat(nuri, "/", sizeof nuri));
+    if(info)
+        nop_err_if(http_append_path(nuri, sizeof nuri, info + strspn(info, "/")));
+    if(query)
     {
-        (void) u_strlcat(nuri, "?", sizeof(nuri));
-        (void) u_strlcat(nuri, request_get_query_string(rq), sizeof(nuri));
+        nop_err_if(u_strlcat(nuri, "?", sizeof nuri) ||
+                u_strlcat(nuri, query, sizeof nuri));
     }
 
-    response_redirect(rs, nuri);
+    nop_err_if(http_set_index_request(h, rq));
+    dbg_err_if(response_redirect(rs, nuri));
 
     return 0;
 err:
