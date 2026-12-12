@@ -11,6 +11,7 @@
 #define _KLIN_SESPRV_H_
 
 #include "klin_conf.h"
+#include <time.h>
 #include <u/libu.h>
 #include <klin/crypto.h>
 #include <klin/session.h>
@@ -69,6 +70,7 @@ typedef struct session_opt_s
     char name[128]; /* cookie name                                   */
 
     /* file session options/struct                                   */
+    int private_path;  /* default directory follows the effective uid */
     char path[U_FILENAME_MAX]; /* session save path                  */
     unsigned char session_key[CIPHER_KEY_BUFSZ]; /* session secret key */
     unsigned char session_iv[CIPHER_IV_LEN];   /* session init vect */
@@ -85,9 +87,7 @@ typedef struct session_opt_s
     unsigned char cipher_key[CIPHER_KEY_BUFSZ]; /* cipher secret key  */
     unsigned char cipher_iv[CIPHER_IV_LEN + 1]; /* hex decoder also writes NUL */
     /* client-side options/structs                                   */
-    kc_hmac_t *hmac;        /* keyed HMAC (owned)                    */
-    int hash;               /* client-side session HMAC hash (KC_*)  */
-    char hmac_key[HMAC_KEY_LEN]; /* session HMAC secret key         */
+    char hmac_key[HMAC_KEY_LEN]; /* reserved, no legacy HMAC */
     unsigned char aead_key[KC_AEAD_KEY]; /* client-side AES-256-GCM key */
     #endif
 } session_opt_t;
@@ -100,14 +100,13 @@ struct session_s
     char filename[U_FILENAME_MAX];/* session filename                         */
     char id[SESSION_ID_BUFSZ];  /* session ID                                 */
     int removed;                /* >0 if the calling session has been deleted */
-    int mtime;                  /* last modified time                         */
+    time_t mtime;                  /* last modified time                         */
     session_load_t load;        /* ptr to the driver load function            */
     session_save_t save;        /* ptr to the driver save function            */
     session_remove_t remove;    /* ptr to the driver remove function          */
     session_term_t term;        /* ptr to the driver term function            */
     session_opt_t *so;          /* runtime option                             */
-    int raw;                    /* >0: saved and loaded without the cipher
-                                   codec (the driver encrypts: client-side) */
+    int raw;                    /* the client driver handles encryption */
     int id_pending;             /* new client id to send with its payload */
     int committed;              /* client session status at header commit */
     unsigned long long sent;    /* fingerprint after a successful commit */
@@ -122,6 +121,7 @@ int session_file_create(session_opt_t*, request_t*, response_t*, session_t**);
 int session_mem_create(session_opt_t*, request_t*, response_t*, session_t**);
 
 /* private functions */
+int session_prv_parse_time(const char *s, time_t *out);
 int session_prv_init(session_t *, request_t *, response_t *);
 int session_prv_load_from_io(session_t *, io_t *);
 int session_prv_save_to_io(session_t*, io_t *);
@@ -135,13 +135,15 @@ int session_prv_commit(session_t *ss);
 
 /* init/term funcs */
 int session_module_init(u_config_t *config, session_opt_t **pso);
+#ifndef OS_WIN
+int session_private_path(session_opt_t *so);
+#endif
 int session_file_module_init(u_config_t *config, session_opt_t *pso);
 int session_mem_module_init(u_config_t *config, session_opt_t *pso);
 int session_client_module_init(u_config_t *config, session_opt_t *pso);
 int session_module_term(session_opt_t *so);
 int session_prv_add_cookie(session_t *ss, header_t *h, const char *name,
     const char *value);
-int session_module_term(session_opt_t *so);
 
 #ifdef __cplusplus
 }

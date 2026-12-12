@@ -54,9 +54,11 @@ int auth_hash_hex(int alg, const char *data, size_t len, char hex[AUTH_HEX_SZ])
                 md, &mdlen));
 
     u_tohex(hex, (const char *) md, mdlen);
+    kc_cleanse(md, sizeof md);
 
     return 0;
 err:
+    kc_cleanse(md, sizeof md);
     return ~0;
 }
 
@@ -78,8 +80,11 @@ static int auth_hash_parts(int alg, char hex[AUTH_HEX_SZ], const char **parts,
         off += l;
     }
 
-    return auth_hash_hex(alg, buf, off, hex);
+    dbg_err_if(auth_hash_hex(alg, buf, off, hex));
+    kc_cleanse(buf, sizeof buf);
+    return 0;
 err:
+    kc_cleanse(buf, sizeof buf);
     return ~0;
 }
 
@@ -158,8 +163,9 @@ int auth_password_verify(const char *password, const char *stored)
                 sizeof copy));
 
     /* <iterations>$<salt>$<key> */
+    nop_err_if(copy[strspn(copy, "0123456789")] != '$');
     iterations = strtoul(copy, &end, 10);
-    nop_err_if(end == copy || *end != '$' || iterations == 0 ||
+    nop_err_if(end == copy || *end != '$' || iterations < 10000 ||
             iterations > 100000000);
     salt64 = end + 1;
     nop_err_if((p = strchr(salt64, '$')) == NULL);
@@ -177,6 +183,7 @@ int auth_password_verify(const char *password, const char *stored)
 
     return rc;
 err:
+    kc_cleanse(key, sizeof key);
     return ~0;
 }
 

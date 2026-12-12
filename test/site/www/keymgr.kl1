@@ -72,7 +72,14 @@
         p.events = POLLIN;
         if(poll(&p, 1, 1000) == 1 && recv(answer[0], &rp, sizeof rp, 0) ==
                 (ssize_t) sizeof rp)
+        {
+            /* Unused bytes must be zero on both success and refusal. */
+            size_t j = rp.ok ? rp.siglen : 0;
             result = rp.ok ? "signed" : "refused";
+            for(; j < sizeof rp.sig; ++j)
+                if(rp.sig[j] != 0)
+                    result = "nonzero-tail";
+        }
         close(answer[0]);
 
         for(i = 0; i < extra; ++i)

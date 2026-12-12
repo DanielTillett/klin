@@ -26,6 +26,7 @@
 #include <klin/tls.h>
 #include <klin/utils.h>
 #include <klin/tlsprv.h>
+#include <klin/keyproxy.h>
 #include <klin/crypto.h>
 
 /* TLS 1.2 ciphers: Mozilla's "intermediate" configuration (forward secret
@@ -50,7 +51,6 @@ static int tls_sid_context (SSL_CTX *, int *);
 static int tls_gendh_params (SSL_CTX *, const char *);
 static EVP_PKEY *tls_load_dh_param (const char *);
 #endif
-static int tls_no_passphrase_cb (char *, int, int, void *);
 static int tls_init_ctx_args (tls_ctx_args_t *);
 static int tls_set_ctx_vdepth (u_config_t *, tls_ctx_args_t *);
 static int tls_set_ctx_crlopts (u_config_t *, tls_ctx_args_t *);
@@ -237,6 +237,9 @@ void tls_tickets_keep (const void *owner)
 {
     tls_ticket_state_t *st;
 
+    /* This is the common post-fork boundary for workers and managers,
+       including backends that do not use session tickets. */
+    tls_keyproxy_keep(owner);
     for (st = tls_ticket_states; st != NULL; st = st->next)
         if (owner == NULL || st->owner != owner)
             tls_ticket_erase(st);
@@ -378,6 +381,7 @@ static int tls_load_ctx_args (u_config_t *cfg, tls_ctx_args_t **pcargs)
 
     (void) tls_init_ctx_args(cargs);
 
+    cargs->owner = cfg;
     cargs->cert = u_config_get_subkey_value(cfg, "cert_file");
     cargs->key = u_config_get_subkey_value(cfg, "key_file");
     cargs->certchain = u_config_get_subkey_value(cfg, "certchain_file");
@@ -523,13 +527,17 @@ static int tls_load_x509_creds (SSL_CTX *c, tls_ctx_args_t *cargs)
     
     /* set ca if supplied */
     if (cargs->ca)
-        crit_err_ifm(tls_load_verify_locations(c, cargs->ca),
+        crit_err_ifm(tls_load_verify_locations(c, cargs),
                 "error loading CA certificate from %s", cargs->ca);
 
 #ifdef SSL_OPENSSL
     /* explicitly set the list of CAs for which we accept certificates */
     if (cargs->ca && cargs->vmode != SSL_VERIFY_NONE)
-        SSL_CTX_set_client_CA_list(c, tls_load_client_CA_file(cargs->ca));
+    {
+        STACK_OF(X509_NAME) *names = tls_load_client_CA_file(cargs->ca);
+        crit_err_ifm(!names, "error loading client CA names from %s", cargs->ca);
+        SSL_CTX_set_client_CA_list(c, names);
+    }
 #endif
 
     /* load server certificate */
@@ -538,8 +546,7 @@ static int tls_load_x509_creds (SSL_CTX *c, tls_ctx_args_t *cargs)
             "error loading server certificate from %s", cargs->cert);
 
     /* load private key (perhaps from the cert file) */
-    crit_err_ifm (tls_use_PrivateKey_file(c, cargs->key, SSL_FILETYPE_PEM,
-                cargs->keymgr, cargs->sandbox) <= 0,
+    crit_err_ifm (tls_use_PrivateKey_file(c, cargs) <= 0,
             "error loading the private key from %s", cargs->key);
 
 
@@ -551,7 +558,7 @@ static int tls_load_x509_creds (SSL_CTX *c, tls_ctx_args_t *cargs)
     /* load optional server certficate chain */
     if (cargs->certchain)
         crit_err_ifm (tls_use_certificate_chain(c, cargs->certchain, 
-                    0, NULL) < 0, 
+                    0, tls_no_passphrase_cb) <= 0,
                 "error loading server certificate chain");
 
     /* load optional CRL file + opts into args */
@@ -681,7 +688,7 @@ err:
 }
 #endif
 
-static int tls_no_passphrase_cb (char *buf, int num, int w, void *arg)
+int tls_no_passphrase_cb (char *buf, int num, int w, void *arg)
 {
     u_unused_args(buf, num, w, arg);
 

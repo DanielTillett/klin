@@ -445,7 +445,7 @@ def auth_users(klin, temp):
     """The "user" blocks of the auth configuration, made by klin -c passwd
     (a few PBKDF2 iterations: the tests check the format, not the cost)."""
     def user(name, password, roles, *realms, md5=False):
-        command = [str(klin), "-c", "passwd", "-n", "1000"]
+        command = [str(klin), "-c", "passwd", "-n", "10000"]
         for realm in realms:
             command += ["-r", realm]
         if md5:
@@ -472,6 +472,7 @@ def auth_config(inline, users_file):
             name {PRIVATE}
             path /static/secret*
             path /whoami.kl1
+            path /pid.kl1/private/*
             scheme any
             roles admin
         }}
@@ -511,6 +512,9 @@ def run_auth_checks(args, check, plain, secure):
 
     status, challenges, _ = get(plain, "/static/hello.txt")
     check(" 200 " in status and not challenges, "Unprotected page asked for credentials")
+
+    check(" 401 " in get(plain, "/pid.kl1/private/extra")[0],
+          "Realm did not match the normalized path including PATH_INFO")
 
     # plain HTTP: Digest SHA-256 only (Basic would send the password)
     status, challenges, _ = get(plain, "/static/secret.txt")
@@ -593,6 +597,18 @@ def run_auth_checks(args, check, plain, secure):
     status2, _, _ = get(secure, "/static/secret.txt",
                         b"Authorization: Basic " + base64.b64encode(b"alice:wonder lanD") + b"\r\n", tls)
     check(" 200 " in status and " 401 " in status2, "Cached Basic credentials accepted a wrong password")
+
+    # Whitespace after the Basic token is allowed. Additional tokens,
+    # including one longer than the old cache buffer, are never accepted.
+    for suffix, expected in [(b" \t", " 200 "), (b" extra", " 401 "),
+                             (b" " + b"x" * 1100, " 401 ")]:
+        status, _, _ = get(secure, "/static/secret.txt", basic[:-2] + suffix + b"\r\n", tls)
+        check(expected in status, f"Basic token boundary ({len(suffix)} bytes): {status}")
+    path = "/static/secret.txt"
+    _, current, _ = get(plain, path)
+    valid = digest_header(current[0], "alice", "wonder land", path, cnonce="param-limit")
+    status, _, _ = get(plain, path, valid[:-2] + b", extra=" + b"z" * 512 + b"\r\n")
+    check(" 401 " in status, "Overlong unquoted Digest parameter was accepted")
 
     # an expired nonce: stale=true, so the client retries without asking
     time.sleep(4)
@@ -1247,6 +1263,7 @@ ACCESS = """access
         rule
         {
             path /static/private*
+            path /sessec.kl1/private/*
             allow 10.0.0.0/8, 2001:db8::/32
             deny all
         }
@@ -1299,6 +1316,7 @@ def run_access_checks(check, client, blocked, temp):
     for path, want, body in [(b"/static/private.txt", 403, None),
                              (b"/static/local.txt", 200, b"local\n"),
                              (b"/pid.kl1", 403, None),
+                             (b"/sessec.kl1/private/extra", 403, None),
                              (b"/static/hello.txt", 200, b"klin integration test\n")]:
         code, data = status(path)
         check(code == want and (body is None or data == body),
@@ -1817,13 +1835,18 @@ def key_managers(root_pid, procs):
     return found
 
 
-def run_keymgr_policy_checks(check, plain):
+def run_keymgr_policy_checks(args, check, plain, secure):
     """A worker that asks the key manager for more than a TLS handshake
     signs (test/site/www/keymgr.kl1): other digests, no digest, raw RSA,
     a digest of the wrong length and X9.31 padding are refused; extra
     descriptors sent with a request are closed (not kept open in the key
     manager); PSS and PKCS #1 v1.5 handshake signatures still work."""
-    reply = exchange(plain, b"GET /keymgr.kl1 HTTP/1.1\r\nHost: localhost\r\n\r\n", timeout=15)
+    request = b"GET /keymgr.kl1 HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    if args.prefork:
+        reply = exchange(plain, request, timeout=15)
+        check(reply.partition(b"\r\n\r\n")[2].strip() == b"no key manager",
+              "Plain HTTP worker retained a TLS manager channel")
+    reply = exchange(secure, request, client_context(ssl.TLSVersion.TLSv1_3), timeout=15)
     body = reply.partition(b"\r\n\r\n")[2].decode(errors="replace").split()
     expected = ["md5=refused", "nodigest=refused", "raw=refused", "short=refused",
                 "x931=refused", "twofds=none", "closed", "pss=signed", "pkcs1=signed"]
@@ -2039,11 +2062,58 @@ def run_bad_tls_checks(check, daemon, env, temp, cert, key):
             process.wait()
             return True
 
+    empty, broken = temp / "empty.pem", temp / "broken.pem"
+    empty.write_bytes(b"")
+    broken.write_bytes(cert.read_bytes() + b"\n-----BEGIN CERTIFICATE-----\ninvalid\n"
+                       b"-----END CERTIFICATE-----\n")
+    for setting in (f"ca_file {empty}", f"ca_file {broken}\nverify_mode require",
+                    f"certchain_file {broken}", f"certchain_file {empty}"):
+        check(not starts(setting), f"klind accepted invalid TLS material: {setting}")
     for setting in ["verify_depth 3", "verify_depth 0"]:
         check(starts(setting), f"A valid {setting!r} was refused")
     for setting in ["verify_depth\n{\nx 1\n}", "verify_depth 3x", "verify_depth -2",
                     "verify_depth 101"]:
         check(not starts(setting), f"klind started with {setting!r}")
+
+
+def run_bundled_crl_checks(check, daemon, env, temp, cert, key, ca, client_cert):
+    """The same client accepted by the depth test is now revoked in ca_file."""
+    db, cfg, crl = temp / "index", temp / "ca.conf", temp / "revoked.pem"
+    db.touch()
+    cfg.write_text(f"[ca]\ndefault_ca=local\n[local]\ndatabase={db}\n"
+                   f"certificate={ca}\nprivate_key={temp / 'ca-key.pem'}\n"
+                   "default_md=sha256\ndefault_crl_days=1\n")
+    for cmd in (["-revoke", str(client_cert[0])], ["-gencrl", "-out", str(crl)]):
+        subprocess.run([OPENSSL, "ca", "-batch", "-config", str(cfg), *cmd],
+                       check=True, capture_output=True)
+    bundle = temp / "bundle.pem"
+    bundle.write_bytes(ca.read_bytes() * 2 + crl.read_bytes())
+    port, config = free_port(), temp / "bundled-crl.conf"
+    config.write_text(f"server_list s\nallow_root yes\ns\n{{\ntype https\n"
+                      f"addr tcp4://127.0.0.1:{port}\ndir_root /www\n"
+                      f"cert_file {cert}\nkey_file {key}\nca_file {bundle}\n"
+                      f"verify_mode require\ntls_min_version 1.3\n}}\n")
+    context = client_context(ssl.TLSVersion.TLSv1_3)
+    context.load_cert_chain(*client_cert)
+    process = subprocess.Popen([str(daemon), "-F", "-d", "-f", str(config)], env=env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 10
+        while process.poll() is None and time.monotonic() < deadline:
+            try:
+                response = exchange(port, b"GET /pid.kl1 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+                                    context)
+                check(False, f"Revoked client accepted: {response[:100]!r}")
+            except ConnectionRefusedError:
+                time.sleep(0.1)
+                continue
+            except ssl.SSLError as exc:
+                check("CERTIFICATE_REVOKED" in str(exc), f"Unexpected TLS failure: {exc}")
+                return
+        check(False, "Server failed to start with a CA and CRL bundle")
+    finally:
+        process.kill()
+        process.wait()
 
 
 def run_verify_depth_checks(check, daemon, env, temp, cert, key, ca, client_cert):
@@ -2418,6 +2488,13 @@ def run_session_checks(args, check, plain, client, files, limits, sessions, meml
                         new.pop(k, None)
         return status, new, text.decode("latin-1").strip()
 
+    for port in (plain, files, client):
+        raw = exchange(port, b"GET /sessec.kl1 HTTP/1.1\r\nHost: localhost\r\n"
+                             b"Cookie: klin_sid=invalid\r\n\r\n")
+        check(b"set-cookie:" not in raw.lower(), "Invalid SID created an empty session")
+        raw = exchange(port, b"GET /sessec.kl1?op=set&v=a HTTP/1.1\r\nHost: localhost\r\n"
+                             b"Cookie: klin_sid=invalid\r\n\r\n")
+        check(raw.lower().count(b"set-cookie: klin_sid=") == 1, "Duplicate SID cookies")
     planted = "0123456789abcdef0123456789abcdef"
     for port, kind in [(plain, "memory"), (files, "file"), (client, "client")]:
         # an id the client chose is not taken on: a new one is drawn
@@ -2431,6 +2508,8 @@ def run_session_checks(args, check, plain, client, files, limits, sessions, meml
                   f"file: an unknown id created a session file: {list(sessions.iterdir())}")
         check(call(port, b"", cookies)[2] == "v=a user=-", f"{kind}: session not kept")
 
+        _, cookies, previous_token = call(port, b"op=csrf", cookies)
+        check(len(previous_token) == 64, f"{kind}: no token before login")
         # login: a new id, the data kept, the old id worthless (server side)
         old = dict(cookies)
         status, cookies, text = call(port, b"op=login", cookies)
@@ -2443,6 +2522,9 @@ def run_session_checks(args, check, plain, client, files, limits, sessions, meml
         # CSRF: GET passes; POST needs the token, in a field or a form value
         status, cookies, token = call(port, b"op=csrf", cookies)
         check(status == 200 and len(token) == 64, f"{kind}: bad CSRF token {token!r}")
+        check(token != previous_token, f"{kind}: CSRF token survived ID rotation")
+        check(call(port, b"op=change&csrf_token=" + token.encode(), cookies,
+                   b"POST", b"x=1")[0] == 403, f"{kind}: accepted CSRF token in URL")
         check(call(port, b"op=change", cookies)[0] == 200, f"{kind}: GET refused by the CSRF check")
         check(call(port, b"op=change", cookies, b"POST", b"x=1")[0] == 403,
               f"{kind}: POST without a CSRF token accepted")
@@ -2460,6 +2542,12 @@ def run_session_checks(args, check, plain, client, files, limits, sessions, meml
             # data, the mtime or the id is refused
             check("KL1_CLISES_HMAC" not in cookies and "KL1_CLISES_IV" not in cookies,
                   f"client: old-format cookies written: {sorted(cookies)}")
+            legacy = dict(cookies, KL1_CLISES_HMAC="old", KL1_CLISES_IV="old")
+            _, refreshed, text = call(port, b"op=set&v=a", legacy)
+            check("KL1_CLISES_HMAC" not in refreshed and "KL1_CLISES_IV" not in refreshed,
+                  "Legacy metadata was not expired on save")
+            legacy["KL1_CLISES_DATA"] = "00" * 16
+            check(call(port, b"", legacy)[2] == "v=- user=-", "Legacy payload accepted")
             data = cookies["KL1_CLISES_DATA"]
             for name, value in [("KL1_CLISES_DATA", data[:40] + ("0" if data[40] != "0" else "1") + data[41:]),
                                 ("KL1_CLISES_MTIME", str(int(cookies["KL1_CLISES_MTIME"]) + 1)),
@@ -2861,6 +2949,7 @@ def run_file_checks(check, files, temp, cgi):
             (b"strict.test", b"/pub/hello.txt", b"public file\n"),
             (b"strict.test", b"/pub/in", None),
             (b"strict.test", b"/pub/subl/s.txt", None),
+            (b"OpEn.TeSt", b"/pub/out", b"top secret\n"),
             (b"open.test", b"/pub/out", b"top secret\n")]:
         status, body, _ = get(path, host)
         if want is None:
@@ -3084,6 +3173,11 @@ def run_bad_auth_checks(check, daemon, env, temp):
             ("missing users_file", hashed + "users_file /nonexistent/users\n" + realm % "")]:
         check(not starts(auth), f"klind started with an unsafe auth configuration ({name})")
 
+    for setting in ("limit -1", "max_count -1", "max_count 1a", "limit +1",
+                    "limit 18446744073709551616"):
+        check(not starts("type memory\nmemory\n{\n" + setting + "\n}", "session"),
+              f"Invalid memory session setting accepted: {setting}")
+
     route = "route\n{\n%s\n}\n"
     check(starts(route % "path /a/{id}/{rest*}\npage /p.kl1\nmethod GET, post", "routes"),
           "A valid route was refused")
@@ -3100,6 +3194,8 @@ def run_bad_auth_checks(check, daemon, env, temp):
           "A valid access rule was refused")
     for name, body in [("prefix too long", "allow 10.0.0.0/33"),
                        ("IPv6 prefix too long", "allow ::1/129"),
+                       ("signed prefix", "allow ::1/+64"),
+                       ("spaced prefix", "allow 127.0.0.0/ 8"),
                        ("short address", "allow 10.1.2"),
                        ("host name", "allow localhost"),
                        ("unknown key", "permit 10.0.0.0/8"),
@@ -3246,6 +3342,7 @@ def run_server_checks(args, env, output, daemon):
         plain, client, secure, files, memlog, blocked, limits, mtls = (free_port() for _ in range(8))
         ca, client_cert, client_key = make_client_ca(temp)
         run_verify_depth_checks(check, daemon, env, temp, cert, key, ca, (client_cert, client_key))
+        run_bundled_crl_checks(check, daemon, env, temp, cert, key, ca, (client_cert, client_key))
         sessions = temp / "sessions"
         sessions.mkdir()
         config = temp / "klind.conf"
@@ -3253,11 +3350,11 @@ def run_server_checks(args, env, output, daemon):
         # memlog: a log on this server only (none at the top level), kept in
         # memory, which pages read back with server_foreach_memlog_line()
         for name, port, tls, session, extra in [
-                ("plain", plain, False, "memory",
+                ("plain", plain, False, "memory\n        encrypt yes",
                  auth + "\n    " + ROUTES + "\n    " + VALIDATION),
                 ("client", client, False, "client", SECURITY_HEADERS + "\n    " + ACCESS),
                 ("secure", secure, True, "client", "send_timeout 2\n    " + auth),
-                ("files", files, False, f"file\n        file.path {sessions}",
+                ("files", files, False, f"file\n        encrypt yes\n        file.path {sessions}",
                  # worker_max_procs 0: RLIMIT_NPROC counts all the processes
                  # of the user running the tests (hundreds on a desktop),
                  # and the CGIs here must fork
@@ -3384,19 +3481,34 @@ def run_server_checks(args, env, output, daemon):
                         check(b"persisted" in reply.partition(b"\r\n\r\n")[2],
                               f"Old klone_sid cookie not accepted: {reply[:400]!r}")
                     if port == files:
-                        # a session file saved before the rename (klone_sess_)
-                        # is taken over under the new name
                         sid = cookies["klin_sid"]
-                        saved = list(sessions.glob(f"klin_sess_{sid}_*"))
-                        check(len(saved) == 1, f"no session file: {list(sessions.iterdir())}")
-                        old_file = saved[0].with_name(saved[0].name.replace("klin_sess_", "klone_sess_", 1))
-                        saved[0].rename(old_file)
-                        reply = exchange(port, b"GET /session.kl1 HTTP/1.1\r\nHost: localhost\r\nCookie: klone_sid=" +
-                                         sid.encode() + b"\r\n\r\n", context)
-                        check(b"persisted" in reply.partition(b"\r\n\r\n")[2],
-                              f"Old session file not loaded: {reply[:400]!r}")
-                        check(saved[0].exists() and not old_file.exists(),
-                              f"Old session file not renamed: {list(sessions.iterdir())}")
+                        digest = hashlib.sha256(sid.encode()).hexdigest()
+                        saved = list(sessions.glob(f"klin_sess_{digest}_*"))
+                        check(len(saved) == 1 and not list(sessions.glob(f"*{sid}*")),
+                              "File session name did not use SHA-256")
+                        path = saved[0]
+                        check(path.stat().st_mode & 0o777 == 0o600, "File session permissions")
+                        initial = path.read_bytes()
+                        check(b"KLIN_SESSION_CREATED" not in initial, "Unencrypted file session")
+                        request_sid = (b"GET /session.kl1 HTTP/1.1\r\nHost: localhost\r\n"
+                                       b"Cookie: klin_sid=" + sid.encode() + b"\r\n\r\n")
+                        with path.open("rb") as previous:
+                            reply = exchange(port, request_sid)
+                            check(b"persisted" in reply and previous.read() == initial and
+                                  path.read_bytes() != initial and
+                                  os.fstat(previous.fileno()).st_ino != path.stat().st_ino,
+                                  "Session save did not replace the file with a new envelope")
+                        target = sessions / "saved"
+                        path.rename(target)
+                        path.symlink_to(target)
+                        reply = exchange(port, request_sid)
+                        check(b"persisted" not in reply and path.is_symlink(),
+                              "A symlink was followed when loading a file session")
+                        path.unlink()
+                        target.rename(path)
+                        path.write_bytes(initial[:-1])
+                        check(b"persisted" not in exchange(port, request_sid),
+                              "Truncated session ciphertext was accepted")
                     if "KL1_CLISES_DATA" in cookies:
                         # the last hex digit is in the GCM tag
                         data = cookies["KL1_CLISES_DATA"]
@@ -3457,7 +3569,7 @@ def run_server_checks(args, env, output, daemon):
                 run_keep_alive_checks(args, check, plain, secure, request)
                 # last: a page busy for over a second makes prefork start a
                 # spare worker, which the keep-alive checks would then see
-                run_keymgr_policy_checks(check, plain)
+                run_keymgr_policy_checks(args, check, plain, secure)
                 check(b"200 OK" in exchange(plain, request), "Server failed after malformed requests")
             finally:
                 os.killpg(process.pid, signal.SIGTERM)

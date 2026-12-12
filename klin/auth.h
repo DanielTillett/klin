@@ -27,7 +27,7 @@ enum {
     AUTH_ALG_SHA256 = 2,        /* Digest algorithm=SHA-256                  */
     AUTH_HEX_SZ = 65,           /* a SHA-256 hex digest and its NUL          */
     AUTH_PASSWORD_SZ = 128,     /* a stored password hash and its NUL        */
-    AUTH_PBKDF2_ITERATIONS = 100000     /* default for new password hashes  */
+    AUTH_PBKDF2_ITERATIONS = 600000     /* default for new password hashes  */
 };
 
 /* lowercase hex digest of 'len' bytes of 'data' */
@@ -57,6 +57,8 @@ const char *auth_alg_name(int alg);
 /* the server side (libhttp, auth.c) */
 int auth_init_secret(http_t *h);
 int auth_load(http_t *h, vhost_t *vhost);
+/* Normalized request path shared by realms and access rules. */
+int auth_request_path(request_t *rq, char *path, size_t size);
 int auth_check(http_t *h, request_t *rq);
 int auth_challenge(http_t *h, request_t *rq, response_t *rs);
 

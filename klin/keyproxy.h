@@ -21,6 +21,8 @@ extern "C" {
 /* the TLS key manager (doc/KEYMGR.md): the private key lives in a separate
  * process, workers sign through it (tls_keyproxy_use_key: tlsprv.h) */
 int tls_keyproxy_is_manager(pid_t pid);
+/* In a forked worker keep only its own manager channels (NULL: none). */
+void tls_keyproxy_keep(const void *owner);
 void tls_keyproxy_stop(void);
 
 #ifdef __cplusplus

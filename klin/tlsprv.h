@@ -39,6 +39,7 @@ struct tls_ctx_args_s
     int crlopts;            /* CRL check mode: 'all' or 'client-only' */
     int depth;              /* max depth for the cert chain verification */
     int vmode;              /* SSL verification mode */
+    const void *owner;      /* backend configuration, shared across fork */
     int keymgr;             /* the private key is held by a key manager */
     int sandbox;            /* ... in a sandbox (doc/SANDBOX.md)           */
     /* protocol settings (doc/TLS.md) */
@@ -53,16 +54,17 @@ typedef struct tls_ctx_args_s tls_ctx_args_t;
 /* used by tls.c and the io driver: the OpenSSL side of the TLS layer
    (the only code besides src/libutils/crypto.c that calls OpenSSL) */
 #ifdef SSL_OPENSSL
-int tls_keyproxy_use_key(SSL_CTX *c, EVP_PKEY *key, int sandbox);
-int tls_keyproxy_use_key_file(SSL_CTX *c, const char *path, int sandbox);
+int tls_no_passphrase_cb(char *, int, int, void *);
+int tls_keyproxy_use_key(SSL_CTX *c, EVP_PKEY *key, const tls_ctx_args_t *args);
+int tls_keyproxy_use_key_file(SSL_CTX *c, const tls_ctx_args_t *args);
 int io_ssl_get_SSL(io_t *io_ssl, SSL **pssl);
 BIO *bio_from_emb (const char *);
 BIO *tls_get_file_bio(const char *res_name);
 STACK_OF(X509_NAME) *tls_load_client_CA_file(const char *);
 #endif
-int tls_load_verify_locations(SSL_CTX *, const char *);
+int tls_load_verify_locations(SSL_CTX *, const tls_ctx_args_t *);
 int tls_use_certificate_file(SSL_CTX *, const char *, int);
-int tls_use_PrivateKey_file(SSL_CTX *, const char *, int, int, int);
+int tls_use_PrivateKey_file(SSL_CTX *, const tls_ctx_args_t *);
 int tls_use_certificate_chain(SSL_CTX *, const char *, int, 
         int (*)(char *, int, int, void *));
 int tls_use_crls (SSL_CTX *ctx, tls_ctx_args_t *cargs);
