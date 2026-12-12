@@ -88,14 +88,17 @@ media type is left for the page to read. A page that reads the raw request
 stream (`in`) itself has no blanket deadline, so set your own if the
 client is not trusted.
 
-**`send_timeout` gives each write to the client its own deadline.** The
-deadline starts with the write and covers every retry. Plain TCP writes
-use non-blocking sends while the deadline is in effect. On TLS
-connections each write handles up to one record. If the write runs out of
-time, klind closes the connection, so a client that stops reading cannot
-hold a worker. The timeout applies to every response, CGI output included.
-SSE and WebSocket writes have their own 30-second deadline as well,
-and the shorter of the two wins. 0 turns `send_timeout` off.
+**`send_timeout` gives each write to the client its own deadline.** On
+Linux and BSD, plain TCP writes attempt a non-blocking `send(2)` directly
+and start the deadline only when the socket buffer is full; on macOS,
+Windows and non-socket descriptors, the deadline starts before the write
+and covers every retry. On TLS connections each write handles up to one
+record, also deferring the deadline until a retry is needed. If the write
+runs out of time, klind closes the connection, so a client that stops
+reading cannot hold a worker. The timeout applies to every response, CGI
+output included. SSE and WebSocket writes have their own 30-second
+deadline as well, and the shorter of the two wins. 0 turns `send_timeout`
+off.
 
 These are the server block's settings, not a vhost's. klind reads them when
 the request object is created, before the Host field has arrived, so a
@@ -178,6 +181,12 @@ when it starts, before it enters its sandbox:
 
 The ceiling of 896 comes from `select()`: klind watches one channel per
 worker, and the total has to stay below `FD_SETSIZE` (1024) less 128.
+
+Under prefork, each worker holds one connection at a time (including idle
+keep-alive connections) and the watchdog grows the pool at most once a
+second. If a server expects steady concurrent keep-alive clients, set
+`prefork.start_child` (default 2) near that concurrency so clients do not
+wait for spare workers to fork.
 
 A worker limit of 0 leaves the inherited system limit unchanged. klind
 never sets a limit above the hard limit it inherited. Past a limit,

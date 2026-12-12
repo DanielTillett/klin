@@ -65,7 +65,9 @@ the `klin` tool is 88 KB. An idle prefork worker is about 2.6 MB resident,
 only about 66 KB of it private, and after a mixed load about 4.2 MB
 resident and 430 KB private (x86-64 Linux, GCC 15, measured 22 Nov 2026).
 Pages are compiled C, so a request pays for no interpreter start-up and no
-garbage collection.
+garbage collection. On the hot path, ready sockets use non-blocking I/O
+without extra readiness polls, request/response objects and header fields
+are reused per worker, and file-system responses on Linux use `sendfile(2)`.
 
 Code inside `<% ... %>` calls the device's own libraries, drivers and
 ioctls directly, with no bindings or IPC layer in between.
@@ -422,7 +424,7 @@ python3 build/build.py --sanitize --test
    production functions verbatim as C99, with warnings treated as errors,
    and runs them under the sanitisers. LibU and network collaborators are
    test doubles; production MD5 is linked directly.
-3. The full-server tests, about 500 checks, run twice: once in the
+3. The full-server tests, about 700 checks, run twice: once in the
    single-process model and once in the prefork model. They embed the test
    site in `test/site` and start klind on temporary localhost ports (IPv4,
    and IPv6 where the host has it). They cover HTTP parsing (malformed
