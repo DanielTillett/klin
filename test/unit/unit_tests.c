@@ -729,8 +729,13 @@ static int load_conf(const char *text, u_config_t **pc)
 
 static int write_file(const char *path, const char *text)
 {
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
+    int fd;
+    FILE *f;
+
+    if(!path || strstr(path, ".."))
+        return ~0;
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    f = fd < 0 ? NULL : fdopen(fd, "w");
 
     if(f == NULL)
     {
@@ -2688,7 +2693,11 @@ static void test_phase1_file_sessions(void)
     CHECK(!request_parse_header(rq, NULL, NULL) && !request_parse_data(rq));
     CHECK(!symlink(root, path));
     CHECK(session_module_init(h.config, &so) != 0 && !so);
-    CHECK(!unlink(path) && !mkdir(path, 0700) && !chmod(path, 0755));
+    {
+        mode_t prev_mask = umask(0);
+        CHECK(!unlink(path) && !mkdir(path, 0755));
+        umask(prev_mask);
+    }
     CHECK(session_module_init(h.config, &so) != 0 && !so);
     CHECK(!rmdir(path));
     CHECK(!session_module_init(h.config, &so));
@@ -3212,7 +3221,16 @@ static void test_phase2_json_date(void)
         return;
     text[0] = '{';
     for(i = 0; i < N; ++i)
-        pos += snprintf(text + pos, CAP - pos, "\"k%zu\":%zu,", i, i);
+    {
+        int n = snprintf(text + pos, CAP - pos, "\"k%zu\":%zu,", i, i);
+        if(n < 0 || (size_t) n >= CAP - pos)
+        {
+            CHECK(!"json test buffer");
+            free(text);
+            return;
+        }
+        pos += (size_t) n;
+    }
     text[pos - 1] = '}';
     CHECK(!parse(text, &j) && json_count(j) == N);
     CHECK(j && !strcmp(json_key_at(j, 0), "k0") &&
@@ -3830,7 +3848,12 @@ static void test_log_files(void)
         state.nlines = i == 2 ? 3 : 2;
         state.wpageid = i == 0 ? 2 : 1;
         state.offset = i == 1 ? 3 : 2;
-        fp = fopen(head, "wb");
+        {
+            int fd = open(head, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+            fp = fd < 0 ? NULL : fdopen(fd, "wb");
+            if(!fp && fd >= 0)
+                close(fd);
+        }
         CHECK(fp && fwrite(&state, sizeof state, 1, fp) == 1);
         if(fp)
             fclose(fp);
