@@ -8,6 +8,7 @@
  */
 
 #include "klin_conf.h"
+#include <string.h>
 #include <unistd.h>
 #include <u/libu.h>
 #include <klin/va.h>
@@ -881,20 +882,8 @@ inline ssize_t io_getc(io_t *io, char *pc)
 
 static inline char *io_strnchr(char *buf, size_t sz, char c)
 {
-    register char *p;
-
-    dbg_goto_if (buf == NULL, end);
-
-    p = buf;
-
-    while(sz--)
-    {
-        if(*p == c)
-            return p;
-        ++p;
-    }
-end:
-    return NULL;
+    dbg_return_if (buf == NULL, NULL);
+    return memchr(buf, (unsigned char) c, sz);
 }
 
 /**

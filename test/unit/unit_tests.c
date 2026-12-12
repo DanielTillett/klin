@@ -363,6 +363,86 @@ static void test_timer(void)
     close(p[1]);
 }
 
+static int on_io_close(talarm_t *al, void *arg)
+{
+    (void) al;
+    return io_close(arg);
+}
+
+/* A ready socket must not bypass an alarm that has already expired. */
+static void test_expired_fd_alarm(void)
+{
+    int fd[2], writing;
+    io_t *io = NULL;
+    talarm_t *a = NULL;
+    char byte;
+
+    for(writing = 0; writing <= 1; ++writing)
+    {
+        if(socketpair(AF_UNIX, SOCK_STREAM, 0, fd))
+        {
+            CHECK(!"create ready socket");
+            return;
+        }
+        if(io_fd_create(fd[0], IO_FD_CLOSE | IO_FD_EOF_ON_CLOSE, &io))
+        {
+            CHECK(!"wrap ready socket");
+            close(fd[0]);
+            close(fd[1]);
+            return;
+        }
+        CHECK(write(fd[1], "x", 1) == 1);
+        CHECK(timerm_add(0, on_io_close, io, &a) == 0);
+        if(writing)
+        {
+            io_set_write_timeout(io, 1);
+            CHECK(io->write(io, "y", 1) == -1);
+        }
+        else
+            CHECK(io->read(io, &byte, 1) == 0);
+        CHECK(io_fd_get_d(io) == -1 && !timerm_armed());
+        CHECK(timerm_del(a) == 0);
+        io_free(io);
+        close(fd[1]);
+    }
+}
+
+static void test_timed_pipe(void)
+{
+    io_t *in = NULL, *out = NULL;
+    talarm_t *a = NULL;
+    int fd[2], i;
+    char byte;
+
+    if(pipe(fd))
+    {
+        CHECK(!"create timed pipe");
+        return;
+    }
+    if(io_fd_create(fd[0], IO_FD_CLOSE, &in) ||
+            io_fd_create(fd[1], IO_FD_CLOSE, &out))
+    {
+        CHECK(!"wrap timed pipe");
+        if(in)
+            io_free(in);
+        else
+            close(fd[0]);
+        close(fd[1]);
+        return;
+    }
+    CHECK(timerm_add(5, on_io_close, in, &a) == 0);
+    for(i = 0; i < 2; ++i)
+    {
+        CHECK(out->write(out, "p", 1) == 1);
+        CHECK(!(fcntl(fd[1], F_GETFL) & O_NONBLOCK));
+        CHECK(in->read(in, &byte, 1) == 1 && byte == 'p');
+    }
+    CHECK(timerm_armed());
+    CHECK(timerm_del(a) == 0);
+    io_free(in);
+    io_free(out);
+}
+
 static void test_timed_fd_write(void)
 {
     int fd[2], flags;
@@ -1859,6 +1939,8 @@ int main(void)
     test_memory_session_ppc();
     test_field_reuse();
     test_timer();
+    test_expired_fd_alarm();
+    test_timed_pipe();
     test_timed_fd_write();
     test_alarm_during_write();
     test_embedded_resources();
