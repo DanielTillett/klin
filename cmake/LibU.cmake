@@ -188,7 +188,7 @@ set(_libu_srcs
     toolbox/config.c toolbox/config_fs.c toolbox/net.c
     toolbox/uri.c toolbox/fs.c toolbox/b64.c toolbox/pwd.c toolbox/list.c)
 # replacements for functions the platform lacks
-foreach(_m vsyslog syslog strtok_r unlink getpid fnmatch timegm strsep
+foreach(_m vsyslog syslog strtok_r unlink getpid timegm strsep
         strlcpy strlcat gettimeofday daemon mkstemps setenv)
     string(TOUPPER "HAVE_${_m}" _var)
     # Windows has no fork(2): nothing calls daemon(3) there, and LibU's
@@ -202,101 +202,320 @@ foreach(_m vsyslog syslog strtok_r unlink getpid fnmatch timegm strsep
 endforeach()
 list(TRANSFORM _libu_srcs PREPEND "${LIBU_SOURCE_DIR}/srcs/")
 
-# LibU's u_atol() and u_atoumax() test errno after strtol(3)/strtoumax(3)
-# without clearing it first, so "0" fails to parse whenever an earlier call
-# left EINVAL behind, and a setting of 0 silently keeps its default (seen
-# with worker_max_procs 0 on macOS). Build a copy of misc.c that clears it;
-# stop if the pinned LibU no longer has that code.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${LIBU_SOURCE_DIR}/srcs/toolbox/misc.c")
-file(READ "${LIBU_SOURCE_DIR}/srcs/toolbox/misc.c" _libu_misc)
+if(NOT HAVE_FNMATCH)
+    list(APPEND _libu_srcs "${CMAKE_CURRENT_LIST_DIR}/libu_fnmatch.c")
+endif()
+
+# Count literal, non-overlapping matches exactly as string(REPLACE) does.
+# C fragments can contain semicolons, brackets and regex metacharacters.
+function(libu_patch_exact var expected_count from to desc)
+    string(LENGTH "${from}" width)
+    if(width EQUAL 0)
+        message(FATAL_ERROR "Empty LibU patch anchor: ${desc}")
+    endif()
+    string(LENGTH "${${var}}" before)
+    string(REPLACE "${from}" "" stripped "${${var}}")
+    string(LENGTH "${stripped}" after)
+    math(EXPR count "(${before} - ${after}) / ${width}")
+    if(NOT count EQUAL expected_count)
+        message(FATAL_ERROR "LibU ${_libu_input}: ${desc} expected ${expected_count} "
+            "match(es), found ${count}. Review cmake/LibU.cmake for upstream changes.")
+    endif()
+    string(REPLACE "${from}" "${to}" patched "${${var}}")
+    set(${var} "${patched}" PARENT_SCOPE)
+endfunction()
+
+# Patch only the build-tree copies. Track the originals for reconfiguration
+# and preserve each output's timestamp when the patched content is unchanged.
+function(libu_patch_begin path)
+    set(input "${LIBU_SOURCE_DIR}/srcs/${path}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
+    file(READ "${input}" code)
+    set(_libu_input "${input}" PARENT_SCOPE)
+    set(_code "${code}" PARENT_SCOPE)
+endfunction()
+
+function(libu_patch_end)
+    get_filename_component(name "${_libu_input}" NAME)
+    set(output "${CMAKE_BINARY_DIR}/libu/${name}")
+    list(FIND _libu_srcs "${_libu_input}" index)
+    if(index EQUAL -1)
+        message(FATAL_ERROR "LibU patch target missing from source list: ${_libu_input}")
+    endif()
+    file(WRITE "${output}.new" "${_code}")
+    configure_file("${output}.new" "${output}" COPYONLY)
+    list(REMOVE_AT _libu_srcs ${index})
+    list(INSERT _libu_srcs ${index} "${output}")
+    set(_libu_srcs "${_libu_srcs}" PARENT_SCOPE)
+endfunction()
+
+# A stale EINVAL made u_atol() and u_atoumax() reject "0" (e.g. macOS
+# worker_max_procs 0 silently kept its default).
+libu_patch_begin(toolbox/misc.c)
 foreach(_call "tmp = strtol(nptr, &endptr, 10);"
         "tmp = strtoumax(nptr, (char **) NULL, 10);")
-    string(FIND "${_libu_misc}" "\n    ${_call}" _at)
-    if(_at EQUAL -1)
-        message(FATAL_ERROR "LibU's srcs/toolbox/misc.c no longer has '${_call}': "
-            "review the errno fix in cmake/LibU.cmake")
-    endif()
-    string(REPLACE "\n    ${_call}" "\n    errno = 0;\n    ${_call}"
-        _libu_misc "${_libu_misc}")
+    libu_patch_exact(_code 1 "\n    ${_call}" "\n    errno = 0;\n    ${_call}"
+        "clear errno before ${_call}")
 endforeach()
-file(WRITE "${CMAKE_BINARY_DIR}/libu/misc.c.new" "${_libu_misc}")
-configure_file("${CMAKE_BINARY_DIR}/libu/misc.c.new" "${CMAKE_BINARY_DIR}/libu/misc.c"
-    COPYONLY)   # rewritten only when it changes
-list(FIND _libu_srcs "${LIBU_SOURCE_DIR}/srcs/toolbox/misc.c" _at)
-list(REMOVE_AT _libu_srcs ${_at})
-list(INSERT _libu_srcs ${_at} "${CMAKE_BINARY_DIR}/libu/misc.c")
+libu_patch_end()
 
-# LibU's configuration parser keeps a key with no value for the '{' that
-# should follow, and drops it without a word when another key, a '}' or the
-# end of the file comes instead: a bare "max_size" or "required" vanished,
-# leaving its default. Build a copy of config.c that stops on such a key;
-# stop if the pinned LibU no longer has that code.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${LIBU_SOURCE_DIR}/srcs/toolbox/config.c")
-file(READ "${LIBU_SOURCE_DIR}/srcs/toolbox/config.c" _libu_config)
+# Reject a key with no value unless a group opens on the next line.
+libu_patch_begin(toolbox/config.c)
+# strchr on a const string also returns const with newer C libraries.
+libu_patch_exact(_code 1 "char *first_key = NULL, *p;" "char *first_key = NULL;\n    const char *p;"
+    "preserve the subkey's const qualifier")
+libu_patch_exact(_code 1 "char *p, *child_key;" "const char *p;\n    char *child_key;"
+    "preserve the key's const qualifier")
 set(_libu_dangling "if(u_string_len(lastkey))\n            crit_err(\"config error \
 [line %d]: '%s' has no value (nor a { on the next line)\", lineno, \
 u_string_c(lastkey));\n")
-foreach(_anchor "\n        /* find the end of the key string */"
-        "\n    u_string_free(lastkey);\n    u_string_free(value);\n    u_string_free(key);")
-    string(FIND "${_libu_config}" "${_anchor}" _at)
-    if(_at EQUAL -1)
-        message(FATAL_ERROR "LibU's srcs/toolbox/config.c has changed: review "
-            "the no-value key fix in cmake/LibU.cmake")
-    endif()
-endforeach()
-string(REPLACE "\n        /* find the end of the key string */"
+libu_patch_exact(_code 1 "\n        /* find the end of the key string */"
     "\n        ${_libu_dangling}\n        /* find the end of the key string */"
-    _libu_config "${_libu_config}")
-string(REPLACE "\n    u_string_free(lastkey);\n    u_string_free(value);\n    u_string_free(key);"
-    "\n    ${_libu_dangling}\n    u_string_free(lastkey);\n    u_string_free(value);\n    u_string_free(key);"
-    _libu_config "${_libu_config}")
-# cs_getline() lost a last line with no newline (a final setting vanished)
-# and a character every 1023 bytes of a long line: use cmake/libu_cs_getline.c
+    "reject a missing value before the next key")
+set(_cleanup "\n    u_string_free(lastkey);\n    u_string_free(value);\n    u_string_free(key);")
+libu_patch_exact(_code 1 "${_cleanup}" "\n    ${_libu_dangling}${_cleanup}"
+    "reject a missing value at end of group or file")
+
+# Preserve a final line without a newline and every byte of long lines.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_LIST_DIR}/libu_cs_getline.c")
 file(READ "${CMAKE_CURRENT_LIST_DIR}/libu_cs_getline.c" _libu_getline)
-string(FIND "${_libu_config}"
-    "static int cs_getline (u_config_gets_t cb, void *arg, u_string_t *ln)\n{" _b)
-set(_e -1)
-if(NOT _b EQUAL -1)
-    string(SUBSTRING "${_libu_config}" ${_b} -1 _tail)
-    string(FIND "${_tail}" "\nstatic int u_config_do_load_drv " _e)
+libu_patch_exact(_code 1 [=[
+static int cs_getline (u_config_gets_t cb, void *arg, u_string_t *ln)
+{
+    enum { BUFSZ = 1024 };
+    char buf[BUFSZ], *p = NULL;
+    ssize_t len;
+
+    u_string_clear(ln);
+
+    while((p = cb(arg, buf, BUFSZ)) != NULL)
+    {
+        len = strlen(buf);
+        if(len == 0)
+            break; /* empty line */
+        dbg_err_if(u_string_append(ln, buf, --len));
+        if(!u_isnl(buf[len]))
+            continue; /* line's longer the bufsz (or eof);get next line chunk */
+        else
+            break;
+    }
+
+    nop_err_if(p == NULL); /* eof */
+
+    return 0;
+err:
+    return ~0;
+}
+
+]=] "${_libu_getline}" "replace cs_getline()")
+
+# The driver knows whether an optional include can be opened. An include
+# that opens but fails to parse must still stop the load.
+libu_patch_exact(_code 1 [=[
+    crit_err_ifm (drv->open(p, &arg),
+        "unable to access input file: %s", p);]=] [=[
+    if(drv->open(p, &arg))
+    {
+        u_warn("unable to access input file: %s", p);
+        return 1;
+    }]=] "distinguish a missing include from a parse error")
+libu_patch_exact(_code 1
+    "dbg_if(u_config_include(c, drv, subkey, overwrite));"
+    "dbg_err_if(u_config_include(c, drv, subkey, overwrite) == ~0);"
+    "propagate optional include parse errors")
+libu_patch_end()
+
+libu_patch_begin(toolbox/str.c)
+libu_patch_exact(_code 1 "#include <stdlib.h>" "#include <stdlib.h>\n#include <stdint.h>"
+    "include SIZE_MAX")
+libu_patch_exact(_code 1 "    size_t shift_cnt;   /* (internal) used by the realloc algorithm */\n"
+    "" "remove obsolete string shift counter")
+libu_patch_exact(_code 1 "    s->shift_cnt = 0;\n" "" "remove shift counter initialization")
+libu_patch_exact(_code 1 "    nop_return_if (size <= s->data_sz, 0);"
+    "    dbg_return_if (size == SIZE_MAX, ~0);\n    nop_return_if (size <= s->data_sz, 0);"
+    "leave room for the string terminator")
+libu_patch_exact(_code 1 "    if (s->data_len + len + 1 > s->data_sz)"
+    "    dbg_err_if (len >= SIZE_MAX - s->data_len);\n    if (s->data_len + len + 1 > s->data_sz)"
+    "bound the appended string length")
+libu_patch_exact(_code 1 [=[
+        nsz = s->data_sz;
+        while (nsz <= min)
+            nsz += (BLOCK_SIZE << s->shift_cnt++);]=] [=[
+        nsz = U_MAX((size_t) BLOCK_SIZE, s->data_sz);
+        while (nsz < min)
+            nsz = nsz > SIZE_MAX / 2 ? min : nsz * 2;]=] "double string capacity safely")
+libu_patch_exact(_code 1 "    sz = vsnprintf(s->data + s->data_len, avail, fmt, apcpy);"
+    "    int rc = vsnprintf(s->data + s->data_len, avail, fmt, apcpy);"
+    "retain signed string formatting result")
+libu_patch_exact(_code 1 "    va_end(apcpy);" [=[
+    va_end(apcpy);
+    dbg_err_if (rc < 0);
+    sz = (size_t) rc;]=] "reject string formatting errors")
+libu_patch_exact(_code 1 "        dbg_err_if (u_string_reserve(s, s->data_sz + s->data_len + 2 * sz + 1));" [=[
+        dbg_err_if (s->data_sz >= SIZE_MAX - s->data_len ||
+                sz > (SIZE_MAX - s->data_sz - s->data_len - 1) / 2);
+        dbg_err_if (u_string_reserve(s, s->data_sz + s->data_len + 2 * sz + 1));]=]
+    "bound formatted string growth")
+libu_patch_end()
+
+libu_patch_begin(toolbox/buf.c)
+libu_patch_exact(_code 1 "#include <stdio.h>" "#include <stdio.h>\n#include <stdint.h>"
+    "include SIZE_MAX")
+libu_patch_exact(_code 1 "    nop_return_if (size <= ubuf->size, 0);"
+    "    dbg_err_if (size == SIZE_MAX);\n    nop_return_if (size <= ubuf->size, 0);"
+    "leave room for the buffer terminator")
+libu_patch_exact(_code 1 "        /* buffer too small, resize generously */" [=[
+        dbg_err_if (ubuf->size > SIZE_MAX - ubuf->len ||
+                size > (SIZE_MAX - ubuf->size - ubuf->len) / 2);]=] "bound buffer growth")
+# A new buffer has no allocation, so avoid even adding zero to its NULL data.
+libu_patch_exact(_code 1 "    dbg_err_if ((sz = vsnprintf(ubuf->data + ubuf->len, avail, fmt, ap)) <= 0);" [=[
+    int rc = vsnprintf(avail ? ubuf->data + ubuf->len : NULL, avail, fmt, ap);
+    dbg_err_if (rc < 0);
+    sz = (size_t) rc;]=] "reject buffer formatting errors")
+libu_patch_exact(_code 1 "        dbg_err_if (u_buf_reserve(ubuf, ubuf->len + U_MIN(128, sz + 1)));" [=[
+        dbg_err_if (sz == SIZE_MAX);
+        size_t extra = U_MAX((size_t) 128, sz + 1);
+        dbg_err_if (extra > SIZE_MAX - ubuf->len);
+        dbg_err_if (u_buf_reserve(ubuf, ubuf->len + extra));]=]
+    "reserve the entire formatted result before retrying")
+libu_patch_end()
+
+libu_patch_begin(toolbox/log.c)
+libu_patch_exact(_code 1 "        if(vsnprintf(buf, U_MAX_LOG_LENGTH, fmt, ap) > U_MAX_LOG_LENGTH)" [=[
+        buf[0] = '\0';
+        int rc = vsnprintf(buf, U_MAX_LOG_LENGTH, fmt, ap);
+        if(rc < 0 || rc >= U_MAX_LOG_LENGTH)]=] "reject failed or truncated hook messages")
+libu_patch_exact(_code 1 "    rc = vsnprintf(msg, U_MAX_LOG_LENGTH, fmt, ap);" [=[
+    msg[0] = '\0';
+    rc = vsnprintf(msg, U_MAX_LOG_LENGTH, fmt, ap);]=] "initialize the log message")
+libu_patch_exact(_code 1 "if(rc >= U_MAX_LOG_LENGTH)" "if(rc < 0 || rc >= U_MAX_LOG_LENGTH)"
+    "reject failed or truncated log messages")
+libu_patch_end()
+
+if(OS_WIN AND NOT HAVE_VSYSLOG)
+    libu_patch_begin(missing/vsyslog.c)
+    # A partial open must leave the next call free to retry both files.
+    libu_patch_exact(_code 1 "            exit(1);" [=[
+        {
+            if(df) fclose(df);
+            if(lock) fclose(lock);
+            df = lock = NULL;
+            return;
+        }]=] "continue after a log file open failure")
+    libu_patch_exact(_code 1 "    vsnprintf(buf, BUFSZ, fmt, ap);" [=[
+    if(vsnprintf(buf, BUFSZ, fmt, ap) < 0)
+        return;]=] "discard a failed log format")
+    libu_patch_exact(_code 1 [=[
+        _locking(fileno(lock), _LK_NBLCK, 1) == EACCES && i < 10; ++i)
+        Sleep(100);]=] [=[
+        i < 10 && _locking(fileno(lock), _LK_NBLCK, 1) == -1; ++i)
+    {
+        if(errno != EACCES)
+            return;
+        Sleep(100);
+    }]=] "retry only lock contention and never write without the lock")
+    libu_patch_end()
 endif()
-if(_b EQUAL -1 OR _e EQUAL -1)
-    message(FATAL_ERROR "LibU's srcs/toolbox/config.c has changed: review "
-        "the cs_getline() replacement in cmake/LibU.cmake")
-endif()
-string(SUBSTRING "${_libu_config}" 0 ${_b} _head)
-math(EXPR _e "${_e} + 1")
-string(SUBSTRING "${_tail}" ${_e} -1 _tail)
-set(_libu_config "${_head}${_libu_getline}${_tail}")
-# an optional include (-include) that cannot be opened is skipped, but one
-# that can and does not parse stops the load, as a required one does
-foreach(_from
-        "    crit_err_ifm (drv->open(p, &arg),\n        \"unable to access input file: %s\", p);"
-        "                dbg_if(u_config_include(c, drv, subkey, overwrite));")
-    string(FIND "${_libu_config}" "${_from}" _at)
-    if(_at EQUAL -1)
-        message(FATAL_ERROR "LibU's srcs/toolbox/config.c has changed: review "
-            "the -include fix in cmake/LibU.cmake")
-    endif()
+
+libu_patch_begin(toolbox/b64.c)
+libu_patch_exact(_code 1 "if (out_sz >= 4)" "if (out_sz > 4)"
+    "reserve the encoded string terminator")
+libu_patch_exact(_code 1 [=[
+    /* Possibly NUL-terminate out string. */
+    if (out_sz)
+        *pout = '\0';]=] [=[    *pout = '\0';]=] "terminate every successful encoding")
+libu_patch_exact(_code 1 "size_t i, len, pad, tot_sz = *out_sz;" "size_t i, len, pad, tot_sz;"
+    "defer reading the decoded size")
+libu_patch_exact(_code 1 "    dbg_return_if (out_sz == NULL, ~0);"
+    "    dbg_return_if (out_sz == NULL, ~0);\n    tot_sz = *out_sz;"
+    "read the decoded size only after validation")
+libu_patch_exact(_code 1 "return D[c];"
+    "return (unsigned char) c < 128 && D[(unsigned char) c];" "reject non-ASCII base64")
+libu_patch_exact(_code 1 "return (D[c] - 1);"
+    "return c == '=' ? 0 : D[(unsigned char) c] - 1;" "zero padded sextets")
+libu_patch_exact(_code 1 "else if (!is_base64(buf[i]))" "else if (pad || !is_base64(buf[i]))"
+    "reject data after padding")
+libu_patch_exact(_code 1 "            size_t nlen = 3 - pad;" [=[
+            uint8_t tmp[3];
+            if (len != 4 || pad > 2 || (pad && in_sz))
+                return ~0;
+            size_t nlen = 3 - pad;]=] "require complete quanta and valid final padding")
+libu_patch_exact(_code 1 "                chunk_decode(buf, pout);" [=[
+                chunk_decode(buf, tmp);
+                memcpy(pout, tmp, nlen);]=] "write only the decoded bytes")
+libu_patch_end()
+
+libu_patch_begin(toolbox/uri.c)
+libu_patch_exact(_code 1 "    (void) u_lexer_get_match(l, u->scheme);" [=[
+    dbg_err_if (u_lexer_get_match(l, u->scheme) == NULL || !u->scheme[0]);]=]
+    "require a nonempty scheme before trimming")
+libu_patch_exact(_code 1 "    (void) u_lexer_get_match(l, match);"
+    "    dbg_return_if (u_lexer_get_match(l, match) == NULL, ~0);"
+    "reject an oversized URI component")
+# The pinned source already checks mlen before match[mlen - 1] after
+# trimming the delimiter. Guard the first decrement as well.
+libu_patch_exact(_code 1 "    if (!u_lexer_eot(l))\n        --mlen;"
+    "    if (mlen > 0 && !u_lexer_eot(l))\n        --mlen;" "avoid trimming an empty match")
+foreach(_field port host userinfo user pwd query)
+    libu_patch_exact(_code 1 "(void) u_uri_adjust_greedy_match(l, u->${_field});"
+        "dbg_err_if (u_uri_adjust_greedy_match(l, u->${_field}));"
+        "propagate a failed ${_field} match")
 endforeach()
-string(REPLACE
-    "    crit_err_ifm (drv->open(p, &arg),\n        \"unable to access input file: %s\", p);"
-    "    if(drv->open(p, &arg))\n    {   /* 1: cannot be opened, which an optional include skips (the\n           driver, not the host file system, knows: an embedded\n           configuration opens embedded resources) */\n        u_warn(\"unable to access input file: %s\", p);\n        return 1;\n    }"
-    _libu_config "${_libu_config}")
-string(REPLACE
-    "                dbg_if(u_config_include(c, drv, subkey, overwrite));"
-    "                dbg_err_if(u_config_include(c, drv, subkey, overwrite) == ~0);"
-    _libu_config "${_libu_config}")
-file(WRITE "${CMAKE_BINARY_DIR}/libu/config.c.new" "${_libu_config}")
-configure_file("${CMAKE_BINARY_DIR}/libu/config.c.new" "${CMAKE_BINARY_DIR}/libu/config.c"
-    COPYONLY)
-list(FIND _libu_srcs "${LIBU_SOURCE_DIR}/srcs/toolbox/config.c" _at)
-list(REMOVE_AT _libu_srcs ${_at})
-list(INSERT _libu_srcs ${_at} "${CMAKE_BINARY_DIR}/libu/config.c")
+libu_patch_exact(_code 2 "(void) u_uri_adjust_greedy_match(l, u->path);"
+    "dbg_err_if (u_uri_adjust_greedy_match(l, u->path));" "propagate a failed path match")
+libu_patch_exact(_code 1 "(void) u_lexer_get_match(l, u->fragment);"
+    "dbg_err_if (u_lexer_get_match(l, u->fragment) == NULL);" "reject an oversized fragment")
+libu_patch_exact(_code 1 "isalpha((int) c)" "isalpha((unsigned char) c)" "scheme byte")
+libu_patch_exact(_code 3 "isalnum((int) c)" "isalnum((unsigned char) c)" "alphanumeric URI bytes")
+libu_patch_exact(_code 1 "isdigit(u_lexer_peek(l))" "isdigit((unsigned char) u_lexer_peek(l))"
+    "first IPv4 byte")
+libu_patch_exact(_code 1 "isdigit(c)" "isdigit((unsigned char) c)" "IPv4 byte")
+libu_patch_exact(_code 1 "if (u_lexer_peek(l) != '%')" "if ((c = u_lexer_peek(l)) != '%')"
+    "initialize the byte reported on a percent-encoding error")
+libu_patch_exact(_code 1 "isxdigit((int) c)" "isxdigit((unsigned char) c)" "percent-encoded byte")
+libu_patch_end()
+
+libu_patch_begin(toolbox/lexer.c)
+libu_patch_exact(_code 1 "isspace((int) l->s[l->pos])" "isspace((unsigned char) l->s[l->pos])"
+    "whitespace byte")
+libu_patch_end()
+
+libu_patch_begin(toolbox/hmap.c)
+foreach(_member key val)
+    libu_patch_exact(_code 2 "memcpy(&obj->${_member}, &${_member}, sizeof(void **));"
+        "memcpy(&obj->${_member}, &${_member}, sizeof(obj->${_member}));"
+        "copy the actual size of the ${_member} pointer")
+endforeach()
+libu_patch_exact(_code 2 "u_dbg(u_string_c(s));" [=[u_dbg("%s", u_string_c(s));]=]
+    "log map contents as data")
+libu_patch_exact(_code 1 "    dbg_err_if (o == NULL);\n    LIST_REMOVE(o, next);" [=[
+    dbg_err_if (o == NULL);
+    if (o->pqe != NULL)
+        dbg_err_if (__queue_del(hmap, o));
+    LIST_REMOVE(o, next);]=] "unlink a deleted entry from its policy queue")
+# Both eviction paths call u_hmap_del(), which now owns queue removal.
+foreach(_end first last)
+    libu_patch_exact(_code 1
+        "    TAILQ_REMOVE(&hmap->pcy.queue, ${_end}, next);\n    __q_o_free(${_end});\n"
+        "" "avoid removing the ${_end} queue entry twice")
+endforeach()
+libu_patch_exact(_code 1 "    /* free the policy queue */"
+    "    hmap->sz = 0;\n\n    /* free the policy queue */" "reset the cleared map size")
+# Only maps without a policy resize. The empty queue's tail points into
+# its own head, so rebase it after copying and before freeing newmap.
+libu_patch_exact(_code 1 "    memcpy(hmap, newmap, sizeof(u_hmap_t));"
+    "    memcpy(hmap, newmap, sizeof(u_hmap_t));\n    TAILQ_INIT(&hmap->pcy.queue);"
+    "rebase the empty policy queue after resize")
+libu_patch_exact(_code 1 "err:\n    *opts = NULL;" "err:\n    if (opts) *opts = NULL;"
+    "handle a NULL map options output")
+libu_patch_end()
+
+libu_patch_begin(toolbox/list.c)
+libu_patch_exact(_code 1 "        u_free(item);\n    }\n\n    return 0;"
+    "        u_free(item);\n    }\n    list->count = 0;\n\n    return 0;"
+    "reset the cleared list count")
+libu_patch_end()
 
 add_library(libu STATIC ${_libu_srcs})
 set_target_properties(libu PROPERTIES OUTPUT_NAME u)
