@@ -11,6 +11,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #define _POSIX_C_SOURCE 200809L
 #include <ctype.h>
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdarg.h>
@@ -86,7 +87,7 @@ enum { HM_HEAD = 1 };
 typedef struct { io_t *output; int method; } response_t;
 static io_t file_input;
 static size_t written;
-static int freed;
+static int file_closed, interrupt_read;
 static io_t *response_io(response_t *rs) { return rs->output; }
 static const char *request_get_resolved_filename(request_t *rq)
 { (void)rq; return __FILE__; }
@@ -104,15 +105,13 @@ static int response_get_method(response_t *rs) { return rs->method; }
 static ssize_t io_write(io_t *io, const char *buf, size_t n)
 {
     (void)io; (void)buf;
-    if (n > 4096) { ++fail_process; return -1; }
+    if (n > 32768) { ++fail_process; return -1; }
     written += n; return (ssize_t)n;
 }
-static void io_free(io_t *io) { (void)io; ++freed; }
 /* the size fs_serve sees for the open file, and whether it closed the
  * connection because fewer bytes could be read */
 static off_t file_size;
 static int conn_closed;
-enum { IO_FD_CLOSE = 1 };
 static void *request_get_http(request_t *rq) { (void)rq; return NULL; }
 /* fs_open() (the symlink policy, doc/FILES.md) has the server tests: here the
    file is open, regular, and file_size long */
@@ -122,15 +121,37 @@ static int fs_open(void *h, request_t *rq, const char *fqn, struct stat *st)
     memset(st, 0, sizeof *st); st->st_size = file_size;
     return 3;
 }
-static int io_fd_create(int fd, int flags, io_t **out)
-{ (void)fd; (void)flags; *out = &file_input; return 0; }
-/* a name of its own: MinGW's headers declare close() already */
-static int regression_close(int fd) { (void)fd; return 0; }
+#ifdef __linux__
+/* Simulate an unsupported transfer after an optional partial send. */
+static size_t sent;
+static int io_fd_sendfile(io_t *out, int fd, off_t *left)
+{
+    (void)out; (void)fd;
+    file_input.offset += sent;
+    written += sent;
+    *left -= (off_t)sent;
+    return 1;
+}
+#endif
+static ssize_t regression_read(int fd, char *buf, size_t size)
+{
+    (void)fd;
+    if (interrupt_read) {
+        interrupt_read = 0;
+        errno = EINTR;
+        return -1;
+    }
+    errno = EIO;
+    return io_read(&file_input, buf, size);
+}
+static int regression_close(int fd) { if (fd == 3) ++file_closed; return 0; }
+#define read regression_read
 #define close regression_close
 static void response_close_connection(response_t *rs)
 { (void)rs; ++conn_closed; }
 
 #include "regression_functions.inc"
+#undef read
 #undef close
 
 static int checks, failures;
@@ -311,20 +332,27 @@ static void test_file_supplier(void)
     response_t rs = {&output, 0};
     file_input.data = "abc"; file_input.length = 3;
     file_input.offset = 0; file_input.error = 0;
-    written = 0; freed = 0; file_size = 3; conn_closed = 0;
-    CHECK(fs_serve(&rq, &rs) == 0 && written == 3 && freed == 1);
+    written = 0; file_closed = 0; file_size = 3; conn_closed = 0;
+    interrupt_read = 1;
+    CHECK(fs_serve(&rq, &rs) == 0 && written == 3 && file_closed == 1);
     CHECK(conn_closed == 0);
     file_input.offset = 0; file_input.error = 1;
-    written = 0; freed = 0; fail_process = 0; file_size = 6;
-    CHECK(fs_serve(&rq, &rs) != 0 && written == 3 && freed == 1);
+    written = 0; file_closed = 0; fail_process = 0; file_size = 6;
+    CHECK(fs_serve(&rq, &rs) != 0 && written == 3 && file_closed == 1);
     CHECK(fail_process == 0); /* negative reads must never reach io_write */
     /* the file shrank after fstat(): fewer bytes than Content-Length */
     file_input.offset = 0; file_input.error = 0;
-    written = 0; freed = 0; file_size = 6; conn_closed = 0;
+    written = 0; file_closed = 0; file_size = 6; conn_closed = 0;
     CHECK(fs_serve(&rq, &rs) == 0 && written == 3 && conn_closed == 1);
     /* the file grew: never more than Content-Length */
-    file_input.offset = 0; written = 0; freed = 0; file_size = 2;
-    CHECK(fs_serve(&rq, &rs) == 0 && written == 2 && freed == 1);
+    file_input.offset = 0; written = 0; file_closed = 0; file_size = 2;
+#ifdef __linux__
+    sent = 1; /* copy just one more byte after a partial sendfile */
+#endif
+    CHECK(fs_serve(&rq, &rs) == 0 && written == 2 && file_closed == 1);
+    rs.method = HM_HEAD;
+    file_input.offset = 0; written = 0; file_closed = 0;
+    CHECK(fs_serve(&rq, &rs) == 0 && written == 0 && file_closed == 1);
 }
 
 int main(void)

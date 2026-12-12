@@ -473,6 +473,43 @@ static void test_timed_fd_write(void)
     close(fd[1]);
 }
 
+#ifdef __linux__
+/* A buffered header must precede the file. Stop at the advertised length
+   on the first send, then report the shortfall at EOF on the second. */
+static void test_fd_sendfile(void)
+{
+    char path[] = "/tmp/klin-sendfile-XXXXXX", got[5];
+    int fd = mkstemp(path), pair[2] = { -1, -1 };
+    io_t *out = NULL;
+    off_t left = 2;
+
+    CHECK(fd >= 0);
+    if(fd < 0)
+        return;
+    unlink(path);
+    CHECK(write(fd, "abc", 3) == 3 && lseek(fd, 0, SEEK_SET) == 0);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0 &&
+            io_fd_create(pair[0], IO_FD_CLOSE, &out) == 0);
+    if(out)
+    {
+        io_set_write_timeout(out, 1);
+        CHECK(io_write(out, "H", 1) == 1);
+        CHECK(io_fd_sendfile(out, fd, &left) == 0 && left == 0);
+        CHECK(lseek(fd, 0, SEEK_CUR) == 2);
+        CHECK((fcntl(pair[0], F_GETFL) & O_NONBLOCK) == 0);
+        left = 2;
+        CHECK(io_fd_sendfile(out, fd, &left) == 0 && left == 1);
+        io_free(out);
+        CHECK(recv(pair[1], got, sizeof got, MSG_WAITALL) == 4 &&
+                !memcmp(got, "Habc", 4));
+    } else if(pair[0] >= 0)
+        close(pair[0]);
+    if(pair[1] >= 0)
+        close(pair[1]);
+    close(fd);
+}
+#endif
+
 /* an armed alarm (a CGI's timeout) still runs while a write with no
    deadline of its own waits for a peer that stopped reading: here it
    closes the peer, and the write fails instead of blocking for ever */
@@ -1942,6 +1979,9 @@ int main(void)
     test_expired_fd_alarm();
     test_timed_pipe();
     test_timed_fd_write();
+#ifdef __linux__
+    test_fd_sendfile();
+#endif
     test_alarm_during_write();
     test_embedded_resources();
     test_translate();

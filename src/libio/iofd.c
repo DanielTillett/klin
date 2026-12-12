@@ -24,6 +24,9 @@
 #endif
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/sendfile.h>
+#endif
 #include <u/libu.h>
 #include <klin/io.h>
 #include <klin/ioprv.h>
@@ -230,6 +233,64 @@ wait_failed:
 err:
     return -1;
 }
+
+#ifdef __linux__
+/* Send up to *left bytes from fd, updating both its offset and *left.
+ * Return 0 on completion or EOF, 1 to copy the rest normally, -1 on error.
+ * As in io_fd_write, an alarm may close the descriptor during a wait. */
+int io_fd_sendfile(io_t *out, int fd, off_t *left)
+{
+    io_fd_t *ifd = (io_fd_t *)out;
+    int flags, rc = 0;
+    int64_t deadline;
+    ssize_t n;
+
+    if(io_type(out) != IO_TYPE_FD || io_has_codecs(out))
+        return 1;
+    if(io_flush(out) || (flags = fcntl(ifd->fd, F_GETFL)) < 0)
+        return -1;
+
+    /* Keep the socket nonblocking for the whole transfer, then restore
+       its mode for the next request on this connection. */
+    if(!(flags & O_NONBLOCK) &&
+            fcntl(ifd->fd, F_SETFL, flags | O_NONBLOCK) < 0)
+        return -1;
+    deadline = timerm_deadline(out->wr_timeout);
+    while(*left > 0)
+    {
+        n = sendfile(ifd->fd, fd, NULL, (size_t) U_MIN(*left, 0x7ffff000));
+        if(n > 0)
+        {
+            *left -= n;
+            deadline = timerm_deadline(out->wr_timeout);
+            continue;
+        }
+        if(n == 0)
+            break;
+        if(errno == EINVAL || errno == ENOSYS)
+        {
+            rc = 1;
+            break;
+        }
+        if(errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+        {
+            if(!timerm_wait_until(&ifd->fd, TIMERM_WAIT_WRITE, deadline))
+                continue;
+            if(errno == ETIMEDOUT)
+                (void) io_fd_close(out);
+        }
+        rc = -1;
+        break;
+    }
+    if(ifd->fd >= 0 && !(flags & O_NONBLOCK) &&
+            fcntl(ifd->fd, F_SETFL, flags) < 0)
+    {
+        (void) io_fd_close(out);
+        return -1;
+    }
+    return rc;
+}
+#endif
 
 static ssize_t io_fd_seek(io_t *io_, size_t off)
 {

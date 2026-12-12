@@ -24,6 +24,8 @@
 #include <klin/dypage.h>
 #include "http_s.h"
 
+extern supplier_t sup_emb;
+
 static int supemb_is_valid_uri(http_t *h, request_t *rq, const char *uri, 
         size_t len, void **handle, time_t *mtime)
 {
@@ -52,7 +54,7 @@ static int supemb_is_valid_uri(http_t *h, request_t *rq, const char *uri,
                 *mtime = ef->mtime;
         } 
 
-        *handle = NULL;
+        *handle = e;
 
         return 1;
     }
@@ -290,7 +292,7 @@ static int supemb_range_create(size_t first, size_t len, codec_t **pc)
  * whole file, 1 when the response is complete (a 304 or 416, or a 206 with
  * *pfirst and *plen set) */
 static int supemb_conditional(request_t *rq, response_t *rs, embfile_t *e,
-        const char *etag, size_t *pfirst, size_t *plen)
+        const char *etag, int sai, size_t *pfirst, size_t *plen)
 {
     char buf[128];
     const char *v;
@@ -308,7 +310,7 @@ static int supemb_conditional(request_t *rq, response_t *rs, embfile_t *e,
         return 1;
     }
 
-    if(request_get_method(rq) != HM_GET ||
+    if(sai || request_get_method(rq) != HM_GET ||
             (v = request_get_field_value(rq, "Range")) == NULL)
         return 0;
 
@@ -359,7 +361,7 @@ static int supemb_serve_static(request_t *rq, response_t *rs, embfile_t *e)
     const char *tag = NULL;
     size_t first = 0, len = 0;
     int sai = 0; /* send as is */
-    int decrypting = 0, ec = ~0;
+    int no_body, decrypting = 0, ec = ~0;
 #ifdef SSL_ON
     char key[CODEC_CIPHER_KEY_BUFSZ];
 #endif
@@ -369,12 +371,6 @@ static int supemb_serve_static(request_t *rq, response_t *rs, embfile_t *e)
     dbg_return_if (rs == NULL, ~0);
     dbg_return_if (e == NULL, 0);
 
-    /* create a response filter and attach it to the response io */
-    dbg_err_if(response_filter_create(rq, rs, NULL, &rsf));
-    dbg_err_if(io_codec_add_tail(response_io(rs), rsf));
-    rsf = NULL;
-
-    /* set HTTP header based on 'e' (we have the cipher key here) */
     dbg_err_if(supemb_static_set_header_fields(rq, rs, e, &sai));
 
     /* the ETag of what is sent: the deflated data is another
@@ -393,20 +389,29 @@ static int supemb_serve_static(request_t *rq, response_t *rs, embfile_t *e)
         dbg_err_if(response_set_field(rs, "ETag", tag));
     }
 
-    /* If-None-Match (304) and Range (206, 416) */
-    if(supemb_conditional(rq, rs, e, sai ? NULL : tag, &first, &len) &&
-            len == 0)
-        return 0;   /* 304 or 416: no body */
-    if(sai && tag && request_get_field_value(rq, "If-None-Match") &&
-            supemb_etag_in(request_get_field_value(rq, "If-None-Match"), tag))
+    /* A conditional response without a range is a 304 or 416. */
+    no_body = supemb_conditional(rq, rs, e, tag, sai, &first, &len) && !len;
+    if(no_body || !response_has_body(rs))
+        return response_print_header_to_io(rs, response_io(rs));
+
+    /* The representation and its exact length are already known. */
+    if(!e->encrypted && (!e->comp || sai))
     {
-        dbg_err_if(response_set_status(rs, HTTP_STATUS_NOT_MODIFIED));
+        io_t *out = response_io(rs);
+
+        dbg_err_if(response_print_header_to_io(rs, out));
+        if(!len)
+            len = e->size;
+        if(len)
+            dbg_err_if(io_write(out, (const char *)e->data + first, len)
+                    != (ssize_t) len);
         return 0;
     }
 
-    /* if this is a HEAD request print the header and exit */
-    if(request_get_method(rq) == HM_HEAD)
-        return 0; /* just the header is requested */
+    /* Only transformed bodies need the response filter. */
+    dbg_err_if(response_filter_create(rq, rs, NULL, &rsf));
+    dbg_err_if(io_codec_add_tail(response_io(rs), rsf));
+    rsf = NULL;
 
 #ifdef HAVE_LIBZ
     /* if needed apply a gzip codec to uncompress content data */
@@ -463,13 +468,8 @@ static int supemb_serve_static(request_t *rq, response_t *rs, embfile_t *e)
         decrypting = 1;
     }
 
-    /* print out page content (the header will be autoprinted by the
-       response io filter); a range of uncompressed data directly */
-    if(len && !e->comp)
-        dbg_err_if(io_write(response_io(rs), (const char*)e->data + first,
-                    len) < (ssize_t)len);
-    else
-        dbg_err_if(io_write(response_io(rs), (const char*)e->data, e->size)
+    /* The filter prints the header after the codecs transform the data. */
+    dbg_err_if(io_write(response_io(rs), (const char*)e->data, e->size)
             < (ssize_t)e->size);
 
     /* remove and free the gzip/decrypt codecs (if they have been set) */
@@ -484,6 +484,8 @@ err:
     }
     /* remove codecs and rs filter */
     dbg_if(io_codecs_remove(response_io(rs))); 
+    if(rsf)
+        codec_free(rsf);
     if(decrypt)
         codec_free(decrypt);
     if(gzip)
@@ -509,13 +511,19 @@ static int supemb_serve_dynamic(request_t *rq, response_t *rs, embpage_t *e)
 static int supemb_serve(request_t *rq, response_t *rs)
 {
     const char *file_name;
+    supplier_t *sup;
+    void *handle;
     embres_t *e;
 
     dbg_err_if (rq == NULL);
     dbg_err_if (rs == NULL);
     
     file_name = request_get_resolved_filename(rq);
-    dbg_ifb(file_name == NULL || emb_lookup(file_name, &e))
+    request_get_sup_info(rq, &sup, &handle, NULL);
+    e = sup == &sup_emb ? (embres_t *)handle : NULL;
+    /* An index or alias can change the name after URI validation. */
+    dbg_ifb(file_name == NULL || ((!e || strcmp(e->filename, file_name)) &&
+                emb_lookup(file_name, &e)))
     {
         response_set_status(rs, HTTP_STATUS_NOT_FOUND); 
         return 0;

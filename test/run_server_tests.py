@@ -233,6 +233,17 @@ def run_keep_alive_checks(args, check, plain, secure, request):
     check(b"\r\ntransfer-encoding: chunked" in head.lower() and wire == expected,
           f"Chunk framing with a one-byte write buffer: {head!r}, {len(wire)} body bytes")
 
+    # Exercise both sendfile and the TLS copy loop across several reads,
+    # including a final short block and a HEAD with the same length.
+    for port, context in [(plain, None), (secure, client_context(ssl.TLSVersion.TLSv1_3))]:
+        for method in (b"GET", b"HEAD"):
+            reply = exchange(port, get(b"/static/pub/pattern.bin", method), context)
+            head, _, body = reply.partition(b"\r\n\r\n")
+            check(head.startswith(b"HTTP/1.1 200") and
+                  f"content-length: {len(FILE_PATTERN)}".encode() in head.lower().split(b"\r\n") and
+                  body == (FILE_PATTERN if method == b"GET" else b""),
+                  f"Binary file {method!r} on port {port}: {head!r}, {len(body)} bytes")
+
     if not args.prefork:
         # the iterative server (-d) would be blocked by an idle client
         with Connection(plain) as conn:
@@ -734,9 +745,15 @@ def run_conditional_checks(check, plain, files):
           zlib.decompress(body) == data,      # zlib format, as HTTP defines it
           f"Deflated representation: {head!r}")
     if tag:
+        reply = exchange(files, b"HEAD /range-z.txt HTTP/1.1\r\nHost: localhost\r\n" + deflate + b"\r\n")
+        headers, _, payload = reply.partition(b"\r\n\r\n")
+        check(headers.startswith(b"HTTP/1.1 200") and not payload and tag.group(1) in headers and
+              f"content-length: {len(body)}".encode() in headers.lower().split(b"\r\n"),
+              f"HEAD of the deflated representation: {headers!r}")
         reply = exchange(files, b"GET /range-z.txt HTTP/1.1\r\nHost: localhost\r\n" + deflate +
                          b"If-None-Match: " + tag.group(1) + b"\r\n\r\n")
-        check(b" 304 " in reply.split(b"\r\n")[0], "If-None-Match of the deflated ETag")
+        check(b" 304 " in reply.split(b"\r\n")[0] and reply.endswith(b"\r\n\r\n"),
+              "If-None-Match of the deflated ETag")
 
 
 class EventStream:
@@ -2669,6 +2686,7 @@ def run_worker_limit_checks(args, check, plain, limits, sanitized):
 
 
 BIG_FILE = 32 << 20     # more than the socket buffers hold
+FILE_PATTERN = bytes(range(251)) * 521
 
 
 def make_file_tree(temp):
@@ -2679,6 +2697,7 @@ def make_file_tree(temp):
     for d in (pub / "sub", cgi, other):
         d.mkdir(parents=True)
     (pub / "hello.txt").write_text("public file\n")
+    (pub / "pattern.bin").write_bytes(FILE_PATTERN)
     (pub / "big.bin").write_bytes(b"x" * BIG_FILE)
     (pub / "sub/s.txt").write_text("in a subdirectory\n")
     (pub / "in").symlink_to("hello.txt")
