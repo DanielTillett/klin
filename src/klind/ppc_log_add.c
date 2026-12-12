@@ -76,28 +76,24 @@ int server_ppc_cb_log_add(ppc_t *ppc, int fd, unsigned char cmd, char *data,
     size_t size, void *vso)
 {
     server_t *s;
-    ppc_log_add_t *pla;
+    ppc_log_add_t la;
     backend_t *be;
     klog_t *kl;
 
-    u_unused_args(ppc, fd, cmd, size);
+    u_unused_args(ppc, cmd);
 
     nop_err_if (vso == NULL);
-    nop_err_if (data == NULL);
+    nop_err_if (data == NULL || size != sizeof la);
 
-    pla = (ppc_log_add_t *) data;
+    memcpy(&la, data, sizeof la);
     s = (server_t *) vso;
-
-    /* by default use server logger */
-    kl = s->klog;
-
-    /* get the logger obj of the calling backend (if any) */
-    if(!server_get_backend_by_id(s, pla->bid, &be) && be->klog)
-        kl = be->klog;
+    nop_err_if(server_get_backend_by_ppc_fd(s, fd, &be) || la.bid != be->id);
+    la.log[sizeof la.log - 1] = '\0';
+    kl = be->klog ? be->klog : s->klog;
 
     /* log the line */
     if(kl)
-        nop_err_if(klog(kl, syslog_to_klog(pla->level), "%s", pla->log));
+        nop_err_if(klog(kl, syslog_to_klog(la.level), "%s", la.log));
 
     return 0;
 err:

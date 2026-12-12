@@ -33,6 +33,7 @@ struct server_s
     klog_t *klog;           /* klog device                                  */
     talarm_t *al_klog_flush;/* klog flush alarm                             */
     children_t *children;   /* children list                                */
+    backend_t *ppc_backend[FD_SETSIZE]; /* parent socket owner until EOF   */
     fd_set rdfds, wrfds, exfds;
     const char *chroot;     /* server chroot dir                            */
     int uid, gid;           /* uid/gid used to run the server               */
@@ -47,7 +48,8 @@ struct server_s
     int blind_chroot;       /* if blind chroot mode is enabled or disabled  */
 };
 
-int server_get_backend_by_id(server_t *s, int id, backend_t **pbe);
+int server_get_backend_by_ppc_fd(server_t *s, int fd, backend_t **pbe);
+struct vhost_list_s *server_http_vhosts(backend_t *be);
 int server_spawn_child(server_t *s, backend_t *be);
 int server_cb_klog_flush(talarm_t *a, void *arg);
 

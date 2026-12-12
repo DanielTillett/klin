@@ -44,13 +44,22 @@
 #include <klin/crypto.h>
 #include <klin/klog.h>
 #include <klin/klogprv.h>
+#include <klin/ppc_cmd.h>
+#include <klin/sandbox.h>
 #include <klin/context.h>
 #include <klin/vhost.h>
 #include "../../src/libhttp/http_s.h"
 #include <sys/stat.h>
 #include <sys/socket.h>
+#include <sys/mman.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#endif
 #include <sys/wait.h>
 #include "../../src/klind/server_s.h"
+#include <klin/server_ppc_cmd.h>
 #include <klin/auth.h>
 #include <klin/acl.h>
 #ifdef SSL_OPENSSL
@@ -3431,6 +3440,478 @@ static void test_phase2_gzip(void)
 }
 #endif
 
+/* Phase 3: IPC, sandbox, shared connection caps, logs and templates. */
+static void test_ppc_framing(void)
+{
+    struct { unsigned char cmd; size_t size; } header = { PPC_CMD_NOP, 2 };
+    ppc_t *ppc = NULL;
+    int pair[2];
+    unsigned char cmd;
+    char data[8];
+
+    CHECK(ppc_create(&ppc) == 0);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    CHECK(write(pair[0], &header, 1) == 1);
+    errno = 0;
+    CHECK(ppc_read(ppc, pair[1], &cmd, data, sizeof data) == -1 && errno == ETIMEDOUT);
+    CHECK(write(pair[0], &header, sizeof header) == sizeof header);
+    CHECK(write(pair[0], "x", 1) == 1);
+    errno = 0;
+    CHECK(ppc_read(ppc, pair[1], &cmd, data, sizeof data) == -1 && errno == ETIMEDOUT);
+
+    /* A complete empty frame is invalid. Only a clean EOF returns zero. */
+    CHECK(ppc_write(ppc, pair[0], PPC_CMD_NOP, "", 0) == -1);
+    header.size = 0;
+    CHECK(write(pair[0], &header, sizeof header) == sizeof header);
+    CHECK(ppc_read(ppc, pair[1], &cmd, data, sizeof data) == -1);
+    header.size = PPC_MAX_DATA_SIZE + 1;
+    CHECK(write(pair[0], &header, sizeof header) == sizeof header);
+    CHECK(ppc_read(ppc, pair[1], &cmd, data, sizeof data) == -1);
+    close(pair[0]);
+    CHECK(ppc_read(ppc, pair[1], &cmd, data, sizeof data) == 0);
+    close(pair[1]);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    header.size = 1;
+    CHECK(write(pair[0], &header, sizeof header) == sizeof header);
+    close(pair[0]);
+    CHECK(ppc_read(ppc, pair[1], &cmd, data, sizeof data) == -1);
+    close(pair[1]);
+    ppc_free(ppc);
+}
+
+static int partial_getln(klog_t *kl, size_t n, char *line)
+{
+    u_unused_args(kl, n);
+    strcpy(line, "partial");
+    return ~0;
+}
+
+static void test_ppc_callbacks(void)
+{
+    /* The wire layouts are private to the individual commands. */
+    struct { int bid, value; char log[U_MAX_LOG_LENGTH]; } msg;
+    struct { int bid; ssize_t i; char line[KLOG_LN_SZ + 1]; } get;
+    struct { ppc_cb_t cb; unsigned char cmd; size_t size; } commands[] = {
+        { server_ppc_cb_access_log, PPC_CMD_ACCESS_LOG, sizeof msg },
+        { server_ppc_cb_log_add, PPC_CMD_LOG_ADD, sizeof msg },
+        { server_ppc_cb_log_get, PPC_CMD_LOG_GET, sizeof get },
+        { server_ppc_cb_fork_child, PPC_CMD_FORK_CHILD, sizeof(int) }
+    };
+    server_t s = { 0 };
+    backend_t be = { 0 }, other = { 0 };
+    http_t http = { 0 };
+    vhost_list_t hosts;
+    vhost_t host = { 0 };
+    int pair[2], fd;
+    unsigned char cmd;
+    char buf[PPC_MAX_DATA_SIZE] = { 0 }, empty[sizeof get.line] = { 0 };
+    size_t i;
+
+    CHECK(ppc_create(&s.ppc) == 0);
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    fd = pair[0];
+    be.id = 7;
+    other.id = 8;
+    be.arg = &http;
+    be.proto = "https";
+    http.vhosts = &hosts;
+    LIST_INIT(&hosts);
+    LIST_INSERT_HEAD(&hosts, &host, np);
+    LIST_INIT(&s.bes);
+    LIST_INSERT_HEAD(&s.bes, &be, np);
+    LIST_INSERT_HEAD(&s.bes, &other, np);
+    s.ppc_backend[fd] = &be;
+    CHECK(klog_new(KLOG_TYPE_MEM, KLOG_DEBUG, "unit", &be.klog) == 0);
+    CHECK(klog_open_mem(be.klog, 5) == 0);
+    host.klog = be.klog;
+
+    for(i = 0; i < sizeof commands / sizeof commands[0]; ++i)
+    {
+        ppc_cb_t cb = commands[i].cb;
+        size_t size = commands[i].size;
+        cmd = commands[i].cmd;
+        memcpy(buf, &be.id, sizeof be.id);
+        CHECK(cb(s.ppc, fd, cmd, buf, size - 1, &s) != 0);
+        CHECK(cb(s.ppc, fd, cmd, buf, size + 1, &s) != 0);
+        CHECK(cb(s.ppc, pair[1], cmd, buf, size, &s) != 0);
+        memcpy(buf, &other.id, sizeof other.id);
+        CHECK(cb(s.ppc, fd, cmd, buf, size, &s) != 0);
+    }
+    CHECK(!be.fork_child && !other.fork_child && klog_countln(be.klog) == 0);
+    CHECK(recv(pair[1], buf, sizeof buf, MSG_DONTWAIT) == -1 &&
+            (errno == EAGAIN || errno == EWOULDBLOCK));
+
+    /* Neither fixed-width log string contains a terminator. */
+    memset(&msg, 'x', sizeof msg);
+    msg.bid = be.id;
+    msg.value = LOG_INFO;
+    CHECK(server_ppc_cb_log_add(s.ppc, fd, PPC_CMD_LOG_ADD, (char *)&msg,
+                sizeof msg, &s) == 0);
+    msg.value = 0;
+    CHECK(server_ppc_cb_access_log(s.ppc, fd, PPC_CMD_ACCESS_LOG, (char *)&msg,
+                sizeof msg, &s) == 0);
+    CHECK(klog_countln(be.klog) == 2);
+    CHECK(klog(be.klog, KLOG_INFO, "short") == 0);
+
+    for(i = 0; i < 2; ++i)
+    {
+        memset(&get, 'x', sizeof get);
+        get.bid = be.id;
+        get.i = 1;
+        if(i)
+            be.klog->cb_getln = partial_getln;
+        CHECK(server_ppc_cb_log_get(s.ppc, fd, PPC_CMD_LOG_GET, (char *)&get,
+                    sizeof get, &s) == 0);
+        CHECK(ppc_read(s.ppc, pair[1], &cmd, (char *)&get, sizeof get) == sizeof get
+                && cmd == PPC_CMD_LOG_GET);
+        if(i)
+            CHECK(get.i == -1 && !memcmp(get.line, empty, sizeof empty));
+        else
+        {
+            size_t n = strnlen(get.line, sizeof get.line);
+            CHECK(get.i == 1 && n < sizeof get.line && strstr(get.line, "short"));
+            CHECK(!memcmp(get.line + n, empty, sizeof get.line - n));
+        }
+    }
+    close(pair[0]);
+    close(pair[1]);
+    klog_close(be.klog);
+    ppc_free(s.ppc);
+}
+
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+#if defined(__SANITIZE_ADDRESS__)
+#define TEST_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define TEST_ASAN 1
+#endif
+#endif
+
+/* Run the real filter in a disposable child. Resource-limit probes only
+   read limits, including in the explicit override case. */
+static int check_worker_filter(int cgi, int override)
+{
+    struct rlimit rl;
+    void *mem, *rx;
+    int rc;
+    const char *allow = override ? "prlimit64,prctl,mprotect,mmap" : NULL;
+
+    if(sandbox_worker(cgi, allow))
+        return 1;
+    if(syscall(SYS_prlimit64, 0, RLIMIT_CORE, NULL, &rl) ||
+            prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1)
+        return 2;
+    rc = syscall(SYS_prlimit64, getppid(), RLIMIT_CORE, NULL, &rl);
+    if(override ? rc != 0 : (rc != -1 || errno != EPERM))
+        return 3;
+
+    rc = prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
+#ifdef TEST_ASAN
+    if(rc)
+#else
+    if(override ? rc != 0 : (rc != -1 || errno != EPERM))
+#endif
+        return 4;
+
+    mem = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if(mem == MAP_FAILED)
+        return 5;
+    rc = mprotect(mem, 4096, PROT_READ | PROT_EXEC);
+    if((cgi || override) ? rc != 0 : (rc != -1 || errno != EPERM))
+        return 6;
+    if(!override && (mprotect(mem, 4096, PROT_WRITE | PROT_EXEC) != -1 || errno != EPERM))
+        return 7;
+    munmap(mem, 4096);
+    rx = mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if((cgi || override) ? rx == MAP_FAILED : (rx != MAP_FAILED || errno != EPERM))
+        return 8;
+    if(rx != MAP_FAILED)
+        munmap(rx, 4096);
+    return 0;
+}
+
+static void test_worker_filter(void)
+{
+    static const long rings[] = {
+#ifdef SYS_io_uring_setup
+        SYS_io_uring_setup,
+#endif
+#ifdef SYS_io_uring_enter
+        SYS_io_uring_enter,
+#endif
+#ifdef SYS_io_uring_register
+        SYS_io_uring_register,
+#endif
+        -1
+    };
+    int i, status;
+    pid_t pid;
+
+    CHECK(sandbox_check_allow("prctl prlimit64") == 0);
+    CHECK(sandbox_check_allow("io_uring_setup") != 0);
+    for(i = 0; i < 3; ++i)
+    {
+        pid = fork();
+        if(pid == 0)
+            _exit(check_worker_filter(i == 1, i == 2));
+        CHECK(pid > 0 && waitpid(pid, &status, 0) == pid &&
+                WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+    for(i = 0; rings[i] >= 0; ++i)
+    {
+        pid = fork();
+        if(pid == 0)
+        {
+            if(sandbox_worker(0, NULL))
+                _exit(1);
+            (void)syscall(rings[i], -1, 0, 0, 0, 0, 0);
+            _exit(2);
+        }
+        CHECK(pid > 0 && waitpid(pid, &status, 0) == pid &&
+                WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS);
+    }
+}
+#else
+static void test_worker_filter(void) { }
+#endif
+
+static void test_private_caps(void)
+{
+    int cls = conntab_class(1, 1), status, i, start[2];
+    pid_t pid, children[4];
+    int *active;
+
+    CHECK(cls >= 0 && conntab_enter(cls, "held") == 0 && conntab_stream() == 0);
+    pid = fork();
+    if(pid == 0)
+    {
+        conntab_after_fork();
+        conntab_leave();
+        if(conntab_class(0, 0) != cls + 1 || !conntab_enter(cls, "held") ||
+                conntab_enter(cls, "other") || !conntab_stream())
+            _exit(1);
+        conntab_leave();
+        _exit(0);
+    }
+    CHECK(pid > 0 && waitpid(pid, &status, 0) == pid && WIFEXITED(status)
+            && WEXITSTATUS(status) == 0);
+    CHECK(conntab_class(1, 1) == cls + 1);  /* child's class stayed private */
+    conntab_leave();
+
+    /* Independently count simultaneous admissions while workers repeatedly
+       contend for one connection, then for one long-lived response. Each
+       child sets the same new class's caps after the fork. */
+    CHECK(pipe(start) == 0);
+    active = mmap(NULL, 2 * sizeof *active, PROT_READ | PROT_WRITE,
+            MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    CHECK(active != MAP_FAILED);
+    if(active == MAP_FAILED)
+        return;
+    for(i = 0; i < 4; ++i)
+    {
+        children[i] = fork();
+        if(children[i] == 0)
+        {
+            int j;
+            char go, peer[2] = { (char)('a' + i), 0 };
+            conntab_after_fork();
+            close(start[1]);
+            if(read(start[0], &go, 1) != 1 || conntab_class(1, 1) != cls + 2)
+                _exit(2);
+            close(start[0]);
+            for(j = 0; j < 500; ++j)
+            {
+                if(!conntab_enter(cls + 2, j & 1 ? peer : "shared"))
+                {
+                    int stream = j & 1;
+                    if(!stream || !conntab_stream())
+                    {
+                        if(__atomic_fetch_add(&active[stream], 1, __ATOMIC_SEQ_CST))
+                            _exit(1);
+                        if(j < 10)
+                            usleep(100);
+                        __atomic_fetch_sub(&active[stream], 1, __ATOMIC_SEQ_CST);
+                    }
+                    conntab_leave();
+                }
+            }
+            /* Leave a slot for the parent to check its own unlimited cap. */
+            if(i == 0 && conntab_enter(cls + 2, "private"))
+                _exit(3);
+            _exit(0);
+        }
+    }
+    /* Reserve the same class number privately, without limits. */
+    CHECK(conntab_class(0, 0) == cls + 2);
+    CHECK(write(start[1], "go!!", 4) == 4);
+    close(start[0]);
+    close(start[1]);
+    for(i = 0; i < 4; ++i)
+        CHECK(children[i] > 0 && waitpid(children[i], &status, 0) == children[i]
+                && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    munmap(active, 2 * sizeof *active);
+    CHECK(conntab_enter(cls + 2, "private") == 0);
+    conntab_leave();
+    conntab_reap(children[0]);
+    CHECK(conntab_enter(cls, "shared") == 0 && conntab_stream() == 0);
+    conntab_leave();
+}
+
+static void test_log_limits(void)
+{
+    const char *settings[] = {
+        "type memory\nmemory.limit 0\n", "type memory\nmemory.limit -1\n",
+        "type file\nfile.basename test\nfile.limit 0\n",
+        "type file\nfile.basename test\nfile.limit -1\n",
+        "type file\nfile.basename test\nfile.splits 0\n",
+        "type file\nfile.basename test\nfile.splits -1\n",
+        "type memory\n", "type file\nfile.basename test\n"
+    };
+    size_t i;
+
+    for(i = 0; i < sizeof settings / sizeof settings[0]; ++i)
+    {
+        u_config_t *config = NULL;
+        klog_args_t *ka = NULL;
+
+        CHECK(load_conf(settings[i], &config) == 0);
+        CHECK((klog_args(config, &ka) == 0) == (i >= 6));
+        if(ka)
+            klog_args_free(ka);
+        u_config_free(config);
+    }
+}
+
+static void test_log_files(void)
+{
+    char dir[] = "/tmp/klin-logs-XXXXXX", base[64], head[80], page[80], target[80];
+    char ln[KLOG_LN_SZ + 1];
+    klog_file_t state = { 0 };
+    klog_t *kl = NULL;
+    FILE *fp;
+    int i;
+
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(base, sizeof base, "%s/log", dir);
+    snprintf(page, sizeof page, "%s.0", base);
+    snprintf(head, sizeof head, "%s.head", base);
+    snprintf(target, sizeof target, "%s/target", dir);
+    CHECK(write_file(target, "intact\n") == 0);
+    CHECK(klog_new(KLOG_TYPE_FILE, KLOG_DEBUG, "unit", &kl) == 0);
+    CHECK(symlink(target, page) == 0);
+    CHECK(klog_open_file(kl, base, 2, 2) != 0);
+    unlink(page);
+    CHECK(mkfifo(page, 0600) == 0);
+    CHECK(klog_open_file(kl, base, 2, 2) != 0);
+    unlink(page);
+    CHECK(symlink(target, head) == 0);
+    CHECK(klog_open_file(kl, base, 2, 2) == 0);
+    CHECK(kl->u.f && (fcntl(fileno(kl->u.f->wfp), F_GETFD) & FD_CLOEXEC));
+    CHECK(klog_getln(kl, 1, ln) != 0);
+    CHECK(klog(kl, KLOG_INFO, "one\r\ntwo\t\001\177") == 0);
+    klog_close(kl);
+    unlink(head);
+
+    fp = fopen(target, "r");
+    CHECK(fp && fgets(ln, sizeof ln, fp) && !strcmp(ln, "intact\n"));
+    if(fp)
+        fclose(fp);
+    fp = fopen(page, "r");
+    CHECK(fp && fgets(ln, sizeof ln, fp) &&
+            strstr(ln, "one\\x0D\\x0Atwo\\x09\\x01\\x7F\n") && fgetc(fp) == EOF);
+    if(fp)
+        fclose(fp);
+
+    /* A bad page, a bad offset, changed geometry, and a valid full page. */
+    for(i = 0; i < 4; ++i)
+    {
+        state.npages = 2;
+        state.nlines = i == 2 ? 3 : 2;
+        state.wpageid = i == 0 ? 2 : 1;
+        state.offset = i == 1 ? 3 : 2;
+        fp = fopen(head, "wb");
+        CHECK(fp && fwrite(&state, sizeof state, 1, fp) == 1);
+        if(fp)
+            fclose(fp);
+        kl = NULL;
+        CHECK(klog_new(KLOG_TYPE_FILE, KLOG_DEBUG, "unit", &kl) == 0);
+        CHECK(klog_open_file(kl, base, 2, 2) == 0);
+        CHECK(kl->u.f && kl->u.f->wpageid == (i == 3 ? 1u : 0u) &&
+                kl->u.f->offset == (i == 3 ? 2u : 0u));
+        klog_close(kl);
+    }
+    unlink(head);
+    unlink(page);
+    snprintf(page, sizeof page, "%s.1", base);
+    unlink(page);
+    unlink(target);
+    CHECK(rmdir(dir) == 0);
+}
+
+static void test_template_directives(void)
+{
+    char dir[] = "/tmp/klin-templates-XXXXXX", path[128], buf[8192];
+    char *tmpdir = getenv("TMPDIR") ? strdup(getenv("TMPDIR")) : NULL;
+    trans_info_t ti = { 0 };
+    FILE *fp;
+    int i;
+
+    CHECK(mkdtemp(dir) != NULL);
+    CHECK(setenv("TMPDIR", dir, 1) == 0);
+    strcpy(ti.uri, "/page.kl1");
+    snprintf(ti.file_in, sizeof ti.file_in, "%s/in\"\\\n.kl1", dir);
+    snprintf(ti.file_out, sizeof ti.file_out, "%s/out\"\\\n.c", dir);
+    snprintf(path, sizeof path, "%s/sub\\page", dir);
+    CHECK(write_file(path, "<% int j; %>") == 0);
+    CHECK(write_file(ti.file_in, "<%@ include \"sub\\page\" %>"
+                "<%! static int i; %><%= \"text\" %>") == 0);
+    CHECK(translate(&ti) == 0);
+    fp = fopen(ti.file_out, "r");
+    CHECK(fp != NULL);
+    if(fp)
+    {
+        buf[fread(buf, 1, sizeof buf - 1, fp)] = '\0';
+        CHECK(strstr(buf, "#line ") != NULL && strstr(buf, "sub\\\\page\""));
+        CHECK(strstr(buf, "in\\\"\\\\\\012.kl1\"") != NULL);
+        CHECK(strstr(buf, "out\\\"\\\\\\012.c\"") != NULL);
+        CHECK(strstr(buf, "static int i;") && strstr(buf, "int j;"));
+        fclose(fp);
+    }
+    unlink(path);
+    CHECK(write_file(ti.file_in, "\n<%@ extends \"missing\" %>") == 0);
+    CHECK(translate(&ti) != 0);
+
+    /* Exactly 16 nested inputs work. The seventeenth and cycles fail. */
+    for(i = 0; i <= 16; ++i)
+    {
+        snprintf(path, sizeof path, "%s/%d.kl1", dir, i);
+        snprintf(buf, sizeof buf, "<%%@ include \"%d.kl1\" %%>", i + 1);
+        CHECK(write_file(path, i == 16 ? "leaf" : buf) == 0);
+    }
+    CHECK(write_file(ti.file_in, "<%@ include \"1.kl1\" %>") == 0);
+    CHECK(translate(&ti) == 0);
+    CHECK(write_file(ti.file_in, "<%@ include \"0.kl1\" %>") == 0);
+    CHECK(translate(&ti) != 0);
+    CHECK(write_file(path, "<%@ extends \"16.kl1\" %>") == 0);
+    CHECK(write_file(ti.file_in, "<%@ extends \"16.kl1\" %>") == 0);
+    CHECK(translate(&ti) != 0);
+    for(i = 0; i <= 16; ++i)
+    {
+        snprintf(path, sizeof path, "%s/%d.kl1", dir, i);
+        unlink(path);
+    }
+    unlink(ti.file_in);
+    unlink(ti.file_out);
+    CHECK(rmdir(dir) == 0);  /* rejected templates leave no scratch files */
+    if(tmpdir)
+    {
+        setenv("TMPDIR", tmpdir, 1);
+        free(tmpdir);
+    } else
+        unsetenv("TMPDIR");
+}
+
 int main(void)
 {
     test_phase1_access();
@@ -3500,6 +3981,13 @@ int main(void)
 #endif
     test_json_write();
     test_klog();
+    test_ppc_framing();
+    test_ppc_callbacks();
+    test_worker_filter();
+    test_private_caps();
+    test_log_limits();
+    test_log_files();
+    test_template_directives();
 #ifdef SSL_OPENSSL
     test_auth();
 #endif

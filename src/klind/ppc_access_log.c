@@ -58,32 +58,27 @@ int server_ppc_cb_access_log(ppc_t *ppc, int fd, unsigned char cmd, char *data,
     size_t size, void *vso)
 {
     server_t *s;
-    ppc_access_log_t *pla;
+    ppc_access_log_t la;
     backend_t *be;
     vhost_t *vhost;
     vhost_list_t *vhost_list;
-    http_t *http = NULL;
 
-    u_unused_args(ppc, fd, cmd, size);
+    u_unused_args(ppc, cmd);
 
     nop_err_if (vso == NULL);
-    nop_err_if (data == NULL);
+    nop_err_if (data == NULL || size != sizeof la);
 
-    pla = (ppc_access_log_t*) data;
+    memcpy(&la, data, sizeof la);
     s = (server_t *) vso;
+    nop_err_if(server_get_backend_by_ppc_fd(s, fd, &be) || la.bid != be->id);
+    nop_err_if(la.vhostid < 0 || !(vhost_list = server_http_vhosts(be)));
+    la.log[sizeof la.log - 1] = '\0';
 
-    /* get the http object: a worker could send any backend id (and the
-       pointer was left unset when it matched none: found by clang-tidy) */
-    dbg_err_if(server_get_backend_by_id(s, pla->bid, &be) || be->arg == NULL);
-    http = (http_t*)be->arg;
-
-    dbg_err_if((vhost_list = http_get_vhost_list(http)) == NULL);
-
-    dbg_err_if((vhost = vhost_list_get_n(vhost_list, pla->vhostid)) == NULL);
+    dbg_err_if((vhost = vhost_list_get_n(vhost_list, la.vhostid)) == NULL);
 
     /* log the line */
     if(vhost->klog)
-        nop_err_if(klog(vhost->klog, KLOG_INFO, "%s", pla->log));
+        nop_err_if(klog(vhost->klog, KLOG_INFO, "%s", la.log));
 
     return 0;
 err:

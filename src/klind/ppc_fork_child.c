@@ -53,22 +53,20 @@ int server_ppc_cb_fork_child(ppc_t *ppc, int fd, unsigned char cmd, char *data,
     size_t size, void *vso)
 {
     backend_t *be = NULL;
-    ppc_fork_child_t *ppfc;
+    ppc_fork_child_t pfc;
+    server_t *s = vso;
 
-    u_unused_args(ppc, fd, cmd, size, vso);
+    u_unused_args(ppc, cmd);
 
-    dbg_err_if (data == NULL);
-
-    ppfc = (void *) data;
-
-    dbg_err_if(server_get_backend_by_id(ctx->server, ppfc->bid, &be) || 
-        be == NULL);
+    nop_err_if(data == NULL || size != sizeof pfc);
+    memcpy(&pfc, data, sizeof pfc);
+    nop_err_if(server_get_backend_by_ppc_fd(s, fd, &be) || pfc.bid != be->id);
 
     u_dbg("[parent] ppc spawn child");
 
     /* try to fork now, if we can't (resource limit or max_child exceeded) 
        then try later */
-    if(server_spawn_child(ctx->server, be))
+    if(server_spawn_child(s, be))
         be->fork_child++; /* increase # of child to spawn when possible */
 
     return 0;

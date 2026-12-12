@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <u/libu.h>
 #include <klin/server.h>
@@ -142,28 +143,40 @@ err:
 
 #if defined(OS_WIN)
 
+/* The service manager accepts a command line, including the quotes around
+   the complete executable name. Reject a truncated module path. */
+static int service_command(char *command, size_t size)
+{
+    char szModulePathname[_MAX_PATH];
+    size_t len = GetModuleFileName(NULL, szModulePathname, _MAX_PATH);
+    int n;
+
+    dbg_return_if(!len || len >= _MAX_PATH, ~0);
+    n = snprintf(command, size, "\"%s\"", szModulePathname);
+    return n < 0 || (size_t)n >= size ? ~0 : 0;
+}
+
 /* install the service with the service manager. after successful installation
    you can run the service from ControlPanel->AdminTools->Services */
 int InstallService(void) 
 {
     SC_HANDLE hSCM, hService;
-    char szModulePathname[_MAX_PATH];
+    char command[_MAX_PATH + 2];
     SERVICE_DESCRIPTION sd = { ss_desc };
     int rc;
+
+    dbg_err_if(service_command(command, sizeof command));
 
     // Open the SCM on this machine.
     hSCM = OpenSCManager(NULL, NULL, SC_MANAGER_CREATE_SERVICE);
 
     dbg_err_if(hSCM == NULL);
 
-    dbg_err_if(GetModuleFileName(GetModuleHandle(NULL), szModulePathname, 
-        _MAX_PATH) == 0 );
-
     /* add this service to the SCM's database */
     hService = CreateService(hSCM, ss_name, ss_name,
         SERVICE_CHANGE_CONFIG, SERVICE_WIN32_OWN_PROCESS, 
         SERVICE_DEMAND_START, SERVICE_ERROR_IGNORE,
-        szModulePathname, NULL, NULL, NULL, NULL, NULL);
+        command, NULL, NULL, NULL, NULL, NULL);
 
     dbg_err_if(hService == NULL);
 
@@ -418,6 +431,8 @@ static int klind_daemon(int nochdir)
     if(setsid() == -1)
         return -1;
 
+    umask(027);
+
     if(!nochdir && chdir("/") == -1)
         return -1;
 
@@ -433,17 +448,25 @@ static int klind_daemon(int nochdir)
 }
 #endif  /* HAVE_FORK */
 
-/* write the PID to pid_file, created readable by all and writable by its
- * owner only (LibU's u_savepid() leaves the mode to the umask) */
+/* Validate the opened file before truncation. O_NONBLOCK avoids waiting
+ * for a reader if the supplied path names a FIFO. */
 static int klind_savepid(const char *pid_file)
 {
-    int fd;
+    int fd, flags = O_WRONLY | O_CREAT | O_NONBLOCK;
+    struct stat st;
     FILE *fp;
 
-    if((fd = open(pid_file, O_WRONLY | O_CREAT | O_TRUNC, 0644)) == -1)
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#endif
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    if((fd = open(pid_file, flags, 0644)) == -1)
         return -1;
 
-    if((fp = fdopen(fd, "w")) == NULL)
+    if(fstat(fd, &st) || !S_ISREG(st.st_mode) || ftruncate(fd, 0) ||
+            (fp = fdopen(fd, "w")) == NULL)
     {
         (void) close(fd);
         return -1;

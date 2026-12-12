@@ -48,6 +48,19 @@ static int fail_read, fail_process, processed;
 #endif
 static int u_isblank(char c) { return c == ' ' || c == '\t'; }
 
+/* Exercise the Windows service command builder without installing a service. */
+#ifndef _MAX_PATH
+#define _MAX_PATH 260
+#endif
+static const char *module_path;
+static size_t GetModuleFileName(void *module, char *dst, size_t size)
+{
+    size_t len = strlen(module_path);
+    (void)module;
+    memcpy(dst, module_path, U_MIN(len + 1, size));
+    return U_MIN(len, size);
+}
+
 typedef struct { const char *length; } header_t;
 typedef struct { header_t *header; size_t content_length; } request_t;
 static const char *header_get_field_value(header_t *h, const char *name)
@@ -224,6 +237,24 @@ static int test_vsnprintf(char *buf, size_t n, const char *fmt, va_list ap)
 static int checks, failures;
 #define CHECK(c) do { ++checks; if (!(c)) { \
     fprintf(stderr, "line %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+static void test_service_command(void)
+{
+    char command[_MAX_PATH + 2], path[_MAX_PATH + 1];
+    module_path = "C:\\Program Files\\Klin\\klind.exe";
+    CHECK(service_command(command, sizeof command) == 0 &&
+          strcmp(command, "\"C:\\Program Files\\Klin\\klind.exe\"") == 0);
+    CHECK(service_command(command, strlen(module_path) + 2) != 0);
+    module_path = "";
+    CHECK(service_command(command, sizeof command) != 0);
+    memset(path, 'x', sizeof path);
+    path[_MAX_PATH] = 0;
+    module_path = path;
+    CHECK(service_command(command, sizeof command) != 0);
+    path[_MAX_PATH - 1] = 0;
+    CHECK(service_command(command, sizeof command) == 0 &&
+          command[0] == '"' && command[_MAX_PATH] == '"');
+}
 
 static void test_search(void)
 {
@@ -460,6 +491,7 @@ static void test_platform_io(void)
 int main(void)
 {
     test_platform_io();
+    test_service_command();
     test_search(); test_encodings(); test_lengths(); test_paths();
     test_hashes(); test_headers_and_seek(); test_file_supplier();
     printf("%d checks, %d failures\n", checks, failures);

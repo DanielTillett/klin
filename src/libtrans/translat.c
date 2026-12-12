@@ -41,6 +41,9 @@ typedef struct kblock_s
     u_list_t *children;         /* list of children blocks */
 } kblock_t;
 
+/* parser_run has a 256 KiB stack frame for each active input. */
+enum { MAX_INCLUDE_DEPTH = 16, LINE_FILENAME_SIZE = 4 * U_FILENAME_MAX };
+
 typedef struct ppctx_s
 {
     kblock_t *cur;       /* currently selected block */
@@ -48,6 +51,8 @@ typedef struct ppctx_s
     kblock_t *dead;      /* tree for dead blocks */
     int lev;            /* blocks nesting level */
     int extending;      /* nesting level from the extended block */
+    unsigned depth;     /* active include and extends directives */
+    char quoted[LINE_FILENAME_SIZE];
     u_list_t *depend;   /* list of depends (path+filename) */
 } ppctx_t;
 
@@ -368,15 +373,44 @@ err:
     return ~0;
 }
 
+/* Each byte of a filename (at most U_FILENAME_MAX - 1 bytes) needs at
+   most four characters. Escape '%' too: the template parser sees %>. */
+static const char *line_filename(char out[LINE_FILENAME_SIZE], const char *file)
+{
+    const unsigned char *p = (const unsigned char *)file;
+    char *q = out;
+
+    for(; *p; ++p)
+    {
+        if(*p == '"' || *p == '\\' || *p == '?')
+        {
+            *q++ = '\\';
+            *q++ = (char)*p;
+        } else if(*p < 0x20 || *p >= 0x7f || *p == '%') {
+            *q++ = '\\';
+            *q++ = '0' + (*p >> 6);
+            *q++ = '0' + ((*p >> 3) & 7);
+            *q++ = '0' + (*p & 7);
+        } else
+            *q++ = (char)*p;
+    }
+    *q = '\0';
+    return out;
+}
+
 static int process_directive_include(parser_t *p, char *inc_file)
 {
     ppctx_t *ppc;
     char fullpath[U_FILENAME_MAX], file[U_FILENAME_MAX];
     io_t *io = NULL;
+    int rc;
 
     dbg_return_if (p == NULL, ~0);
     dbg_return_if (inc_file == NULL, ~0);
 
+    dbg_err_if((ppc = parser_get_cb_arg(p)) == NULL);
+    tr_err_ifm(ppc->depth >= MAX_INCLUDE_DEPTH,
+            "include/extends nesting exceeds %d", MAX_INCLUDE_DEPTH);
     dbg_err_if(io_name_get(p->in, file, U_FILENAME_MAX));
 
     dbg_err_if(include_file_full_path(p, inc_file, fullpath, U_FILENAME_MAX));
@@ -385,14 +419,16 @@ static int process_directive_include(parser_t *p, char *inc_file)
     tr_err_ifm(u_file_open(fullpath, O_RDONLY, &io), 
         "unable to open included file %s", fullpath);
 
-    dbg_err_if(io_printf(p->out, "<%% #line 1 \"%s\" \n %%>", fullpath));
+    dbg_err_if(io_printf(p->out, "<%% #line 1 \"%s\" \n %%>",
+                line_filename(ppc->quoted, fullpath)));
 
-    /* get the current preprocessor context */
-    ppc = parser_get_cb_arg(p);
-    dbg_err_if(preprocess(io, p->out, ppc));
+    ++ppc->depth;
+    rc = preprocess(io, p->out, ppc);
+    --ppc->depth;
+    dbg_err_if(rc);
 
-    dbg_err_if(io_printf(p->out, "<%% #line %d \"%s\" \n %%>", 
-        p->code_line, file));
+    dbg_err_if(io_printf(p->out, "<%% #line %d \"%s\" \n %%>",
+        p->code_line, line_filename(ppc->quoted, file)));
 
     io_free(io);
 
@@ -604,7 +640,7 @@ static int process_directive(parser_t *p, char *buf)
             "bad or missing 'extends' filename");
 
         tr_err_ifm(p->code_line > 1, "child templates must start with the "
-            "'<%@ extends \"FILE\" %>' directive (first line) %d");
+            "'<%%@ extends \"FILE\" %%>' directive (first line)");
 
         /* calc the full path of the included file and add it to the deps list*/
         dbg_err_if(include_file_full_path(p, tok, fullpath, U_FILENAME_MAX));
@@ -740,15 +776,16 @@ static int cb_pre_code_block(parser_t *p, int cmd, void *arg, const char *buf,
         if(cmd == 0 || cmd == '=')
         {
             dbg_err_if(u_string_aprintf(ustr, "<%% #line %d \"%s\" \n%%><%%", 
-                 p->code_line, file)); 
+                 p->code_line, line_filename(ppc->quoted, file)));
             if(cmd == '=')
                 dbg_err_if(u_string_aprintf(ustr, "="));
         } else {
             dbg_err_if(u_string_aprintf(ustr, 
                 "<%%%c #line %d \"%s\" \n%%><%%%c", 
-                 cmd, p->code_line, file, cmd)); 
+                 cmd, p->code_line, line_filename(ppc->quoted, file), cmd));
         }
-        dbg_err_if(u_string_aprintf(ustr, "%.*s", sz, buf));
+        dbg_err_if(sz > INT_MAX);
+        dbg_err_if(u_string_aprintf(ustr, "%.*s", (int)sz, buf));
         dbg_err_if(u_string_aprintf(ustr, "%%>"));
 
         /* placeholder to be subst'd in the last translation phase */
@@ -823,28 +860,28 @@ err:
 static int fix_line_decl(trans_info_t *pti)
 {
     io_t *in = NULL, *tmp = NULL;
-    char tname[U_FILENAME_MAX], buf[1024];
+    char tname[U_FILENAME_MAX] = { 0 }, buf[1024];
+    char quoted[LINE_FILENAME_SIZE];
     int ln = 0;
 
+    line_filename(quoted, pti->file_out);
     /* open the input file */
     con_err_ifm(u_file_open(pti->file_out, O_RDONLY, &in),
         "unable to open %s", pti->file_out);
 
     /* get a temporary io_t */
     con_err_if(u_tmpfile_open(NULL, &tmp));
+    dbg_err_if(io_name_get(tmp, tname, sizeof tname));
 
     while(io_gets(in, buf, sizeof(buf)) > 0)
     {
         if(strstr(buf, "#line 0 __PG_FILE_C__") == NULL)
         {
-            io_printf(tmp, "%s", buf);
+            dbg_err_if(io_printf(tmp, "%s", buf));
             ln++; /* line number */
         } else
-            io_printf(tmp, "#line %d \"%s\"\n", ln + 2, pti->file_out);
+            dbg_err_if(io_printf(tmp, "#line %d \"%s\"\n", ln + 2, quoted));
     }
-
-    /* get the filename of the temporary io_t */
-    dbg_err_if(io_name_get(tmp, tname, U_FILENAME_MAX));
 
     io_free(in), in = NULL;
     io_free(tmp), tmp = NULL;
@@ -860,6 +897,8 @@ err:
         io_free(in);
     if(tmp)
         io_free(tmp);
+    if(tname[0])
+        u_remove(tname);
     return ~0;
 }
 
@@ -868,7 +907,7 @@ int translate(trans_info_t *pti)
     io_t *in = NULL, *out = NULL, *tmp = NULL, *depend = NULL;
     ppctx_t *ppc = NULL;
     codec_t *gzip = NULL, *aes = NULL;
-    char tname[U_FILENAME_MAX];
+    char tname[U_FILENAME_MAX] = { 0 };
 
     dbg_return_if (pti == NULL, ~0);
     
@@ -890,6 +929,7 @@ int translate(trans_info_t *pti)
     {
         /* get a temporary io_t */
         con_err_if(u_tmpfile_open(NULL, &tmp));
+        dbg_err_if(io_name_get(tmp, tname, sizeof tname));
 
         /* create a preprocessor context */
         dbg_err_if(ppctx_create(&ppc));
@@ -906,14 +946,12 @@ int translate(trans_info_t *pti)
         /* translate it */
         dbg_err_if(translate_script_to_c(tmp, out, pti));
 
-        /* get the filename of the temporary io_t */
-        dbg_err_if(io_name_get(tmp, tname, U_FILENAME_MAX));
-
         /* free the tmp io */
         io_free(tmp); tmp = NULL;
 
         /* remove the tmp file */
         u_remove(tname);
+        tname[0] = '\0';
 
         /* print out the depend .kld file */
         if(depend)
@@ -980,6 +1018,8 @@ err:
         ppctx_free(ppc);
     if(tmp)
         io_free(tmp);
+    if(tname[0])
+        u_remove(tname);
     if(depend)
         io_free(depend);
     if(in)
