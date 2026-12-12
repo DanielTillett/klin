@@ -10,7 +10,7 @@
 #include "klin_conf.h"
 #include <stdint.h>
 #include <string.h>
-#include <klin/field.h>
+#include "field_internal.h"
 #include <klin/utils.h>
 #include <u/libu.h>
 
@@ -38,10 +38,10 @@ static int field_in_buf(field_t *f, const char *p)
 
 /* store 'name' ('nlen' bytes) and 'value' in the field buffer, reused if
  * large enough; either may be NULL */
-static int field_store(field_t *f, const char *name, size_t nlen,
-        const char *value)
+int field_store(field_t *f, const char *name, size_t nlen,
+        const char *value, size_t vlen)
 {
-    size_t vlen = value ? strlen(value) : 0, need = nlen + vlen + 2;
+    size_t need = nlen + vlen + 2;
     char *buf = f->buf;
 
     /* a new buffer if too small or if the new text comes from this one */
@@ -56,9 +56,8 @@ static int field_store(field_t *f, const char *name, size_t nlen,
     buf[nlen] = '\0';
 
     if(value)
-        memcpy(buf + nlen + 1, value, vlen + 1);
-    else
-        buf[nlen + 1] = '\0';
+        memcpy(buf + nlen + 1, value, vlen);
+    buf[nlen + 1 + vlen] = '\0';
 
     f->name = name ? buf : NULL;
     f->value = value ? buf + nlen + 1 : NULL;
@@ -87,13 +86,12 @@ static int field_setn(field_t *f, const char *name, size_t nlen,
     dbg_err_if (nlen == 0);
     end = (const unsigned char *)name + nlen;
     for (p = (const unsigned char *)name; p < end; ++p)
-        dbg_err_if(!((*p >= 'a' && *p <= 'z') ||
-            (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
-            (*p != '\0' && strchr("!#$%&'*+-.^_`|~", *p) != NULL)));
+        dbg_err_if(!field_tchar[*p]);
     for (p = (const unsigned char *)value; *p; ++p)
         dbg_err_if((*p < 32 && *p != '\t') || *p == 127);
 
-    dbg_err_if(field_store(f, name, nlen, value));
+    dbg_err_if(field_store(f, name, nlen, value,
+                p - (const unsigned char *)value));
 
     return 0;
 err:
@@ -224,7 +222,8 @@ int field_create(const char *name, const char *value, field_t **pf)
     }
 
     if(name || value)
-        dbg_err_if(field_store(f, name, name ? strlen(name) : 0, value));
+        dbg_err_if(field_store(f, name, name ? strlen(name) : 0,
+                    value, value ? strlen(value) : 0));
 
     *pf = f;
 

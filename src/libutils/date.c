@@ -10,6 +10,7 @@
 #include "klin_conf.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include <time.h>
 #include <ctype.h>
 #include <fcntl.h>
@@ -237,13 +238,32 @@ int u_httpdate_to_tt(const char *str, time_t *tp)
  */
 int u_tt_to_rfc822(char dst[RFC822_DATE_BUFSZ], time_t ts)
 {
-    char buf[RFC822_DATE_BUFSZ];
+    /* Each worker serves one request at a time. Keep room for both the
+       current second and a file's modification time. */
+    static struct {
+        time_t ts;
+        int valid;
+        char str[RFC822_DATE_BUFSZ];
+    } cache[2];
+    static unsigned next_slot;
+    unsigned i;
     struct tm tm;
 
     dbg_return_if (dst == NULL, ~0);
 
+    for(i = 0; i < 2; ++i)
+        if(cache[i].valid && cache[i].ts == ts)
+        {
+            memcpy(dst, cache[i].str, RFC822_DATE_BUFSZ);
+            return 0;
+        }
+
 #ifdef OS_WIN
-    memcpy(&tm, gmtime(&ts), sizeof(tm));
+    {
+        struct tm *utc = gmtime(&ts);
+        dbg_err_if(utc == NULL);
+        tm = *utc;
+    }
 #else
     dbg_err_if(gmtime_r(&ts, &tm) == NULL);
 #endif
@@ -251,14 +271,18 @@ int u_tt_to_rfc822(char dst[RFC822_DATE_BUFSZ], time_t ts)
     dbg_err_if(tm.tm_wday > 6 || tm.tm_wday < 0);
     dbg_err_if(tm.tm_mon > 11 || tm.tm_mon < 0);
 
-    dbg_err_if(u_snprintf(buf, sizeof buf, 
+    i = next_slot;
+    cache[i].valid = 0;
+    dbg_err_if(u_snprintf(cache[i].str, RFC822_DATE_BUFSZ,
                 "%s, %02u %s %02u %02u:%02u:%02u GMT",
                 days3[tm.tm_wday], 
                 tm.tm_mday, months[tm.tm_mon], tm.tm_year + 1900, 
                 tm.tm_hour, tm.tm_min, tm.tm_sec));
 
-    /* copy out */
-    u_strlcpy(dst, buf, RFC822_DATE_BUFSZ);
+    cache[i].ts = ts;
+    cache[i].valid = 1;
+    next_slot = 1 - i;
+    memcpy(dst, cache[i].str, RFC822_DATE_BUFSZ);
 
     return 0;
 err:

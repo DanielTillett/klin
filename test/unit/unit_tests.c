@@ -25,6 +25,7 @@
 #include <klin/emb.h>
 #include <klin/field.h>
 #include <klin/header.h>
+#include <klin/http.h>
 #include <klin/dypage.h>
 #include <klin/io.h>
 #include <klin/ioprv.h>
@@ -271,6 +272,101 @@ static void test_header_limits(void)
     h = NULL;
     CHECK(load("X: 1\r\n", 6, &h) != 0);
     header_free(h);
+}
+
+static void check_request_header(header_t *h, const char *text, size_t len,
+        size_t max_line, int expected)
+{
+    io_t *io = NULL;
+    int status = -1, rc;
+
+    header_clear(h);
+    CHECK(io_mem_create((char *) text, len, 0, &io) == 0);
+    rc = header_load_request(h, io, 256, max_line, 65536, &status);
+    CHECK((rc == 0) == (expected == 0) && status == expected);
+    io_free(io);
+}
+
+static void test_request_headers(void)
+{
+    static const char valid[] = "X:\t  a:b\t\x80 \r\nx: \t\n\n";
+    static const char nul[] = "X: a\0b\r\n\r\n";
+    static const char *bad[] = {
+        ": v", "Name", " X: v", "X : v", "X: a\rb", "X: \x1f", "X: \x7f"
+    };
+    static const char tokens[] = "abcdefghijklmnopqrstuvwxyz"
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~";
+    header_t *h = NULL, *other;
+    field_t *f = NULL;
+    char line[] = "X?: v\r\n\r\n", name[] = "?", buf[32], *long_line;
+    size_t i, len;
+
+    CHECK(header_create(&h) == 0);
+    CHECK(field_create(NULL, NULL, &f) == 0);
+    for(i = 0; i < 256; ++i)
+    {
+        int token = i != 0 && strchr(tokens, (int) i) != NULL;
+
+        name[0] = line[1] = (char) i;
+        CHECK((field_set(f, name, "v") == 0) == token);
+        /* A colon here ends the name and starts a value of ": v". */
+        check_request_header(h, line, sizeof line - 1, 8192,
+                token || i == ':' ? 0 : HTTP_STATUS_BAD_REQUEST);
+    }
+    for(i = 0; i < sizeof bad / sizeof bad[0]; ++i)
+    {
+        CHECK(field_set_from_line(f, bad[i]) != 0);
+        snprintf(buf, sizeof buf, "%s\r\n\r\n", bad[i]);
+        other = NULL;
+        CHECK(load(buf, strlen(buf), &other) != 0);
+        header_free(other);
+        check_request_header(h, buf, strlen(buf), 8192, HTTP_STATUS_BAD_REQUEST);
+    }
+    field_free(f);
+    check_request_header(h, nul, sizeof nul - 1, 8192, HTTP_STATUS_BAD_REQUEST);
+    check_request_header(h, valid, sizeof valid - 1, 8192, 0);
+    CHECK(header_count_field(h, "X") == 2);
+    CHECK(!strcmp(field_get_value(header_get_fieldn(h, 0)), "a:b\t\x80 "));
+    CHECK(!strcmp(field_get_value(header_get_fieldn(h, 1)), ""));
+
+    /* Exact limit and one byte over, on both stack and heap. */
+    for(i = 8192; i <= 8193; ++i)
+    {
+        long_line = make_lines(i, 1, &len);
+        check_request_header(h, long_line, len, i, 0);
+        CHECK(header_field_count(h) == 1 &&
+                strlen(header_get_field_value(h, "X")) == i - 5);
+        free(long_line);
+        long_line = make_lines(i + 1, 1, &len);
+        check_request_header(h, long_line, len, i, HTTP_STATUS_HEADER_TOO_LARGE);
+        free(long_line);
+    }
+    header_free(h);
+}
+
+static void test_rfc822_dates(void)
+{
+    static const struct {
+        time_t ts;
+        const char *date;
+    } dates[] = {
+        { 0, "Thu, 01 Jan 1970 00:00:00 GMT" },
+        { 784111777, "Sun, 06 Nov 1994 08:49:37 GMT" },
+        { 946684800, "Sat, 01 Jan 2000 00:00:00 GMT" }
+    };
+    /* Fill both slots, alternate hits, then evict and revisit each date. */
+    static const unsigned order[] = { 0, 1, 0, 1, 2, 2, 1, 0, 2 };
+    char buf[RFC822_DATE_BUFSZ];
+    size_t i;
+
+    for(i = 0; i < sizeof order / sizeof order[0]; ++i)
+    {
+        unsigned n = order[i];
+        memset(buf, 'x', sizeof buf);
+        CHECK(u_tt_to_rfc822(buf, dates[n].ts) == 0 &&
+                !memcmp(buf, dates[n].date, strlen(dates[n].date) + 1));
+    }
+    CHECK(u_tt_to_rfc822(NULL, 0) != 0);
 }
 
 static void test_field_reuse(void)
@@ -1964,6 +2060,8 @@ int main(void)
 #endif
     test_header_fields();
     test_header_limits();
+    test_request_headers();
+    test_rfc822_dates();
     test_large_vars();
     test_request_arg_limit();
     test_large_forms();
