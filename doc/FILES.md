@@ -74,6 +74,11 @@ whether any file on the host existed, and when it changed.
 The path info (`/page/extra`) is split against the files of the virtual
 host the Host field names.
 
+On Linux, plain HTTP responses from the file system (without active
+codecs) are transferred directly with `sendfile(2)` while respecting
+`send_timeout`, falling back to 32 KiB reads for TLS, codecs or
+descriptors `sendfile(2)` does not support.
+
 ## Symbolic links
 
 ```conf
