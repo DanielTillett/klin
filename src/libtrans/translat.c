@@ -560,7 +560,7 @@ static int process_directive_endblock(parser_t *p, const char *name)
     if(name)
         tr_err_ifm(ppc->cur->name == NULL || strcasecmp(name, ppc->cur->name),
             "endblock name is not correct (\"%s\" used when closing to "
-            "\"%s\" block)", name, ppc->cur->name);
+            "\"%s\" block)", name, ppc->cur->name ? ppc->cur->name : "(top)");
 
     ppc->cur = ppc->cur->parent; /* may be NULL */
 
@@ -588,7 +588,8 @@ static int process_directive_inherit(parser_t *p)
 
     anc = ppc->cur->ancestor;
     tr_err_ifm(anc == NULL, "inherit directive used in a block "
-        "(\"%s\") that is not extending another block", ppc->cur->name);
+        "(\"%s\") that is not extending another block",
+        ppc->cur->name ? ppc->cur->name : "(top)");
 
     /* move all ancestor children to the current block (that's the block whom
      * is extending the ancestor */

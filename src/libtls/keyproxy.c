@@ -322,6 +322,9 @@ static int kp_manager_setup(int chan)
         if(setgroups(1, &g) || setgid(g) || setegid(g) ||
                 getgid() != g || getegid() != g)
             _exit(1);
+    } else if(uid > 0 && (getuid() == 0 || geteuid() == 0)) {
+        if(setgroups(0, NULL))
+            _exit(1);
     }
     if(uid > 0)
     {

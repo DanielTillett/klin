@@ -63,7 +63,10 @@ The build checks (test/run_build_checks.py) read klind's ELF headers on
 Linux with readelf and fail unless it is PIE, has `GNU_RELRO` and
 `BIND_NOW`, a non-executable `GNU_STACK`, the stack protector
 (`__stack_chk_fail`), fortified libc calls (`__*_chk`), and, on x86-64,
-the IBT and SHSTK properties.
+the IBT and SHSTK properties. On Windows, `test/run_build_checks.py` and
+`test/run_windows_smoke.py` parse the PE optional header of `klind.exe`
+(and `klin.exe`) and verify `DYNAMIC_BASE`, `NX_COMPAT`, and (for PE32+)
+`HIGH_ENTROPY_VA`.
 
 See also: [SANDBOX](SANDBOX.md) for the run-time restrictions, and
 [FUZZING](FUZZING.md).

@@ -955,9 +955,12 @@ int u_tmpfile_open (const char *tmpdir, io_t **pio)
     const char *dirs[] = {
         tmpdir,
         getenv("TMPDIR"),
+#ifdef OS_WIN
+        getenv("TEMP"),
+        getenv("TMP"),
+#endif
         P_tmpdir,
-        "/tmp",
-        "."
+        "/tmp"
     };
 
     dbg_return_if (pio == NULL, ~0);
@@ -1000,7 +1003,7 @@ int u_tmpfile_open (const char *tmpdir, io_t **pio)
     }
 
 err:
-    if(fd != -1)
+    if(fd >= 0)
     {
         if(io)
             io_free(io);

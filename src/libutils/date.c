@@ -138,11 +138,18 @@ int u_rfc850_to_tt(const char *str, time_t *tp)
     if(strlen(year) == 2)
     {
         time_t now = time(NULL);
-        struct tm *utc = gmtime(&now);
+        struct tm tm;
         unsigned latest;
+#ifdef OS_WIN
+        struct tm *utc = gmtime(&now);
         if(!utc)
             return ~0;
-        latest = (unsigned)(utc->tm_year + 1900 + 50);
+        tm = *utc;
+#else
+        if(!gmtime_r(&now, &tm))
+            return ~0;
+#endif
+        latest = (unsigned)(tm.tm_year + 1900 + 50);
         y += latest / 100 * 100;
         if(y > latest)
             y -= 100;

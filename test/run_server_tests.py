@@ -1884,8 +1884,8 @@ def run_keymgr_checks(check, root_pid, key, sanitized):
 
 def key_managers(root_pid, procs):
     """The key managers keep only their control socket and /dev/null.
-    Without access to fd lists, distinguish them by their ignored SIGALRM
-    and default SIGTERM disposition (kp_manager_setup)."""
+    Without access to fd lists, distinguish them by their ignored SIGHUP
+    and SIGALRM plus default SIGINT disposition (kp_manager_setup)."""
     found = set()
     for pid in procs:
         if pid == root_pid:
@@ -1898,7 +1898,9 @@ def key_managers(root_pid, procs):
                 status = Path(f"/proc/{pid}/status").read_text()
                 ignored = int(status.split("SigIgn:")[1].split()[0], 16)
                 caught = int(status.split("SigCgt:")[1].split()[0], 16)
-                if ignored & (1 << (signal.SIGALRM - 1)) and not caught & (1 << (signal.SIGTERM - 1)):
+                if (ignored & (1 << (signal.SIGALRM - 1)) and
+                        ignored & (1 << (signal.SIGHUP - 1)) and
+                        not caught & (1 << (signal.SIGINT - 1))):
                     found.add(pid)
         except OSError:
             pass    # exited meanwhile

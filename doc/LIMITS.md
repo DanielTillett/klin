@@ -63,6 +63,8 @@ closes the connection without a response.
 | `max_header_size` | 32768 | 1024 | 431 (the bytes of the whole header) |
 | (the request line) | 8192 | not configurable | 414 URI Too Long when no LF arrives in 8,193 bytes; a line whose LF arrives in time but whose target is 4096 bytes or more gets 400 |
 | `max_args` | 1000 | 1 | 400 (query and form arguments, multipart fields and uploads, counted together, where arguments are parsed) |
+| (cookies) | 256 | not configurable | 400 (total parsed Cookie name/value pairs per request) |
+| (inflate budget) | 64 MiB | not configurable | decompression fails (caps inflated output per gzip/zlib codec) |
 | `post_maxsize` | 5 MB | 1024 | 413 (the body, whatever the method) |
 | `idle_timeout` | 10 s | 1 s | the connection is closed |
 | `post_timeout` | 10 min | 5 s | the connection is closed |
@@ -123,6 +125,8 @@ anything that two HTTP implementations might read differently.
 
 | Request | Status |
 | --- | --- |
+| missing `Host` on HTTP/1.1, duplicate `Host`, or malformed `Host` authority | 400 |
+| request line with tabs, multiple/leading spaces, control bytes or missing CRLF | 400 |
 | Transfer-Encoding together with Content-Length | 400 |
 | two Content-Length fields (even with equal values) | 400 |
 | a Content-Length that is not just digits | 400 |
@@ -212,10 +216,10 @@ memory limit. Set `worker_max_memory 0` there to silence the warning.
 
 ## In-memory sessions
 
-The memory session store has its own caps (`memory.limit` and
-`memory.max_count`, unbounded by default) and, under fork and prefork, a
-per-session size limit set by the size of one message to the parent;
-[SESSIONS](SESSIONS.md) gives both.
+The memory session store has its own caps (`memory.limit`, default 16 MiB,
+and `memory.max_count`, default 10,000; 0 for unbounded) and, under fork
+and prefork, a per-session size limit set by the size of one message to the
+parent; [SESSIONS](SESSIONS.md) gives both.
 
 ## How the limits are tested
 

@@ -30,7 +30,7 @@
 #define CONNTAB_PID_CACHE
 #endif
 
-enum { PEER_MAX = 64 };
+enum { PEER_MAX = 128 };
 
 typedef struct {
     pid_t pid;              /* owner, 0 if free, -1 while being filled */

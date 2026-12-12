@@ -37,10 +37,12 @@ flowchart LR
 | `header` | header fields alone, both strict (requests) and lenient (multipart parts, CGI output) |
 | `url` | URL, hex, HTML and SQL escapes, and URI path normalisation (aborts if a normalised path leaves the root) |
 | `json` | the JSON reader and writer: parse, write, parse, write must give the same bytes |
-| `ws` | WebSocket frames after the handshake: fragments, control frames, close, masking, UTF-8 |
+| `ws` | WebSocket upgrade handshake (`ws_same_origin`, `ws_choose_protocol`, `ws_accept`) and frames: fragments, control frames, close, masking, UTF-8 |
 | `digest` | Authorization (Digest) parameters, users blocks, stored password hashes |
-| `session` | session data as it is loaded: decryption, decompression, variables (cookies are parsed by `request`) |
-| `translate` | the .kl1 page translator |
+| `session` | session data as it is loaded: AES-256-GCM decryption, decompression, variables (cookies are parsed by `request`) |
+| `translate` | the .kl1 page preprocessor (`preprocess()`) and C translator |
+| `ipc` | parent-child PPC framing/dispatch and TLS key-manager request allowlist (`kp_request_allowed`) |
+| `http_misc` | HTTP `Range`/ETag lists, Basic Auth credentials, IP/CIDR ACLs, HTTP dates, and CGI header merging |
 
 Some targets include the .c file they test, so they can reach its static
 functions (`fuzz_request.c` includes `src/libpage/request.c`, for example).
@@ -118,7 +120,8 @@ job; the rest are reported only. To run the same thing locally:
 
 ```sh
 CC=clang cmake -S . -B .build/tidy -G Ninja \
-    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DKLIN_BUILD_TESTS=ON
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DKLIN_BUILD_TESTS=ON \
+    -DKLIN_ENABLE_SUP_FS=ON -DKLIN_ENABLE_SUP_CGI=ON
 cmake --build .build/tidy --target klin_utils
 run-clang-tidy -p .build/tidy -quiet "$PWD/src/"
 ```

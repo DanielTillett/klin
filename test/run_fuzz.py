@@ -73,7 +73,7 @@ def main():
             failed.append(name)
     if failed:
         raise SystemExit(f"Fuzz targets failed: {', '.join(failed)}; see {log}\n" +
-                         log.read_text()[-6000:])
+                         log.read_text(errors="replace")[-6000:])
     print(f"Fuzz smoke test passed: {len(names)} targets, {args.runs} runs each; log: {log}")
 
 

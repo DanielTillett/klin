@@ -188,8 +188,8 @@ set(_libu_srcs
     toolbox/config.c toolbox/config_fs.c toolbox/net.c
     toolbox/uri.c toolbox/fs.c toolbox/b64.c toolbox/pwd.c toolbox/list.c)
 # replacements for functions the platform lacks
-foreach(_m vsyslog syslog strtok_r unlink getpid timegm strsep
-        strlcpy strlcat gettimeofday daemon mkstemps setenv)
+foreach(_m vsyslog syslog strtok_r unlink getpid strsep
+        strlcpy strlcat gettimeofday daemon setenv)
     string(TOUPPER "HAVE_${_m}" _var)
     # Windows has no fork(2): nothing calls daemon(3) there, and LibU's
     # stand-in does not compile (it misses its own headers)
