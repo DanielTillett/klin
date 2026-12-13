@@ -379,6 +379,34 @@ libu_patch_exact(_code 1 "        dbg_err_if (u_buf_reserve(ubuf, ubuf->len + U_
         dbg_err_if (extra > SIZE_MAX - ubuf->len);
         dbg_err_if (u_buf_reserve(ubuf, ubuf->len + extra));]=]
     "reserve the entire formatted result before retrying")
+libu_patch_exact(_code 1 [=[
+    dbg_err_sif (stat(filename, &st) == -1);
+
+    /* clear the current data */
+    dbg_err_if (u_buf_clear(ubuf));
+
+    /* be sure to have a big enough buffer */
+    dbg_err_if (u_buf_reserve(ubuf, st.st_size));
+
+    dbg_err_sifm ((fp = fopen(filename, "r")) == NULL, "%s", filename);
+
+    /* fill the buffer with the whole file content */
+    dbg_err_if (fread(ubuf->data, st.st_size, 1, fp) != 1);
+    ubuf->len = st.st_size;]=] [=[
+    dbg_err_sifm ((fp = fopen(filename, "rb")) == NULL, "%s", filename);
+    dbg_err_sif (fstat(fileno(fp), &st) == -1);
+    dbg_err_if (!S_ISREG(st.st_mode) || st.st_size < 0);
+
+    /* clear the current data */
+    dbg_err_if (u_buf_clear(ubuf));
+
+    /* be sure to have a big enough buffer */
+    dbg_err_if (u_buf_reserve(ubuf, (size_t) st.st_size));
+
+    /* fill the buffer with the whole file content */
+    if (st.st_size > 0)
+        dbg_err_if (fread(ubuf->data, (size_t) st.st_size, 1, fp) != 1);
+    ubuf->len = (size_t) st.st_size;]=] "avoid stat/fopen TOCTOU in u_buf_load")
 libu_patch_end()
 
 libu_patch_begin(toolbox/log.c)
@@ -509,12 +537,37 @@ libu_patch_exact(_code 1 "    memcpy(hmap, newmap, sizeof(u_hmap_t));"
     "rebase the empty policy queue after resize")
 libu_patch_exact(_code 1 "err:\n    *opts = NULL;" "err:\n    if (opts) *opts = NULL;"
     "handle a NULL map options output")
+libu_patch_exact(_code 2 [=[
+        enum { MAX_INT = 20 };
+        char h[MAX_INT];
+
+        u_snprintf(h, MAX_INT, "%u", hash);]=] [=[
+        enum { MAX_INT = 32 };
+        char h[MAX_INT];
+
+        u_snprintf(h, MAX_INT, "%zu", hash);]=] "format size_t hash with %zu")
 libu_patch_end()
 
 libu_patch_begin(toolbox/list.c)
 libu_patch_exact(_code 1 "        u_free(item);\n    }\n\n    return 0;"
     "        u_free(item);\n    }\n    list->count = 0;\n\n    return 0;"
     "reset the cleared list count")
+libu_patch_exact(_code 1 [=[
+    item = *it;
+
+    if(it && item)
+        *it = TAILQ_NEXT(item, np);
+    else if(it)
+        *it = NULL;
+
+    if(item)
+        return item->ptr;
+
+    return NULL;]=] [=[
+    item = *it;
+    *it = TAILQ_NEXT(item, np);
+
+    return item->ptr;]=] "remove redundant NULL checks in u_list_next")
 libu_patch_end()
 
 add_library(libu STATIC ${_libu_srcs})
