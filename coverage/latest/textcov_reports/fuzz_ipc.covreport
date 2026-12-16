@@ -1,199 +1,199 @@
 LLVMFuzzerTestOneInput:
-  151|    103|{
-  152|    103|    if(size < 1 || size > FUZZ_MAX)
+  151|    106|{
+  152|    106|    if(size < 1 || size > FUZZ_MAX)
   ------------------
-  |  Branch (152:8): [True: 0, False: 103]
-  |  Branch (152:20): [True: 0, False: 103]
+  |  Branch (152:8): [True: 0, False: 106]
+  |  Branch (152:20): [True: 0, False: 106]
   ------------------
   153|      0|        return 0;
   154|       |
-  155|    103|    if((data[0] & 1) == 0)
+  155|    106|    if((data[0] & 1) == 0)
   ------------------
-  |  Branch (155:8): [True: 86, False: 17]
+  |  Branch (155:8): [True: 89, False: 17]
   ------------------
-  156|     86|        fuzz_ppc(data + 1, size - 1);
+  156|     89|        fuzz_ppc(data + 1, size - 1);
   157|     17|#ifdef SSL_OPENSSL
   158|     17|    else
   159|     17|        fuzz_keyproxy(data + 1, size - 1);
-  160|    103|#endif
-  161|    103|    return 0;
-  162|    103|}
+  160|    106|#endif
+  161|    106|    return 0;
+  162|    106|}
 fuzz_ipc.c:fuzz_ppc:
-   37|     86|{
-   38|     86|    int sv[2], i;
-   39|     86|    ppc_t *ppc = NULL;
-   40|     86|    klog_t *kl = NULL;
-   41|     86|    server_t empty_server, srv;
-   42|     86|    backend_t be;
-   43|     86|    http_t http;
-   44|     86|    vhost_t vh;
-   45|     86|    vhost_list_t vlist;
-   46|     86|    char buf[PPC_MAX_DATA_SIZE];
-   47|     86|    unsigned char cmd;
-   48|     86|    ssize_t n;
+   37|     89|{
+   38|     89|    int sv[2], i;
+   39|     89|    ppc_t *ppc = NULL;
+   40|     89|    klog_t *kl = NULL;
+   41|     89|    server_t empty_server, srv;
+   42|     89|    backend_t be;
+   43|     89|    http_t http;
+   44|     89|    vhost_t vh;
+   45|     89|    vhost_list_t vlist;
+   46|     89|    char buf[PPC_MAX_DATA_SIZE];
+   47|     89|    unsigned char cmd;
+   48|     89|    ssize_t n;
    49|       |
-   50|     86|    signal(SIGPIPE, SIG_IGN);
-   51|     86|    if(socketpair(AF_UNIX, SOCK_STREAM, 0, sv))
+   50|     89|    signal(SIGPIPE, SIG_IGN);
+   51|     89|    if(socketpair(AF_UNIX, SOCK_STREAM, 0, sv))
   ------------------
-  |  Branch (51:8): [True: 0, False: 86]
+  |  Branch (51:8): [True: 0, False: 89]
   ------------------
    52|      0|        abort();
-   53|     86|    {
-   54|     86|        int big = 4 * FUZZ_MAX;
-   55|     86|        (void) setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
-   56|     86|        (void) setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
-   57|     86|    }
-   58|     86|    if(size && write(sv[0], data, size) != (ssize_t) size)
+   53|     89|    {
+   54|     89|        int big = 4 * FUZZ_MAX;
+   55|     89|        (void) setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
+   56|     89|        (void) setsockopt(sv[1], SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
+   57|     89|    }
+   58|     89|    if(size && write(sv[0], data, size) != (ssize_t) size)
   ------------------
-  |  Branch (58:8): [True: 85, False: 1]
-  |  Branch (58:16): [True: 0, False: 85]
+  |  Branch (58:8): [True: 88, False: 1]
+  |  Branch (58:16): [True: 0, False: 88]
   ------------------
    59|      0|        abort();
-   60|     86|    close(sv[0]);   /* EOF after input; any ppc_write reply gets EPIPE */
+   60|     89|    close(sv[0]);   /* EOF after input; any ppc_write reply gets EPIPE */
    61|       |
-   62|     86|    klog_args_t ka;
-   63|     86|    if(ppc_create(&ppc))
+   62|     89|    klog_args_t ka;
+   63|     89|    if(ppc_create(&ppc))
   ------------------
-  |  Branch (63:8): [True: 0, False: 86]
+  |  Branch (63:8): [True: 0, False: 89]
   ------------------
    64|      0|        abort();
-   65|     86|    memset(&ka, 0, sizeof ka);
-   66|     86|    ka.type = KLOG_TYPE_MEM;
-   67|     86|    ka.mlimit = 4;
-   68|     86|    ka.threshold = KLOG_DEBUG;
-   69|     86|    if(klog_open(&ka, &kl))
+   65|     89|    memset(&ka, 0, sizeof ka);
+   66|     89|    ka.type = KLOG_TYPE_MEM;
+   67|     89|    ka.mlimit = 4;
+   68|     89|    ka.threshold = KLOG_DEBUG;
+   69|     89|    if(klog_open(&ka, &kl))
   ------------------
-  |  Branch (69:8): [True: 0, False: 86]
+  |  Branch (69:8): [True: 0, False: 89]
   ------------------
    70|      0|        abort();
    71|       |
    72|       |    /* Keep ctx->server->bes empty so server_ppc_cb_fork_child never forks. */
-   73|     86|    memset(&empty_server, 0, sizeof empty_server);
-   74|     86|    LIST_INIT(&empty_server.bes);
+   73|     89|    memset(&empty_server, 0, sizeof empty_server);
+   74|     89|    LIST_INIT(&empty_server.bes);
   ------------------
-  |  |   56|     86|#define LIST_INIT(head) do {                                            \
-  |  |   57|     86|        LIST_FIRST(head) = LIST_END(head);                              \
+  |  |   56|     89|#define LIST_INIT(head) do {                                            \
+  |  |   57|     89|        LIST_FIRST(head) = LIST_END(head);                              \
   |  |  ------------------
-  |  |  |  |   36|     86|#define LIST_FIRST(head)                ((head)->lh_first)
+  |  |  |  |   36|     89|#define LIST_FIRST(head)                ((head)->lh_first)
   |  |  ------------------
   |  |                       LIST_FIRST(head) = LIST_END(head);                              \
   |  |  ------------------
-  |  |  |  |   39|     86|#define LIST_END(head)                  NULL
+  |  |  |  |   39|     89|#define LIST_END(head)                  NULL
   |  |  ------------------
-  |  |   58|     86|} while (0)
+  |  |   58|     89|} while (0)
   |  |  ------------------
-  |  |  |  Branch (58:10): [Folded, False: 86]
+  |  |  |  Branch (58:10): [Folded, False: 89]
   |  |  ------------------
   ------------------
-   75|     86|    ctx->server = &empty_server;
+   75|     89|    ctx->server = &empty_server;
    76|       |
-   77|     86|    memset(&srv, 0, sizeof srv);
-   78|     86|    memset(&be, 0, sizeof be);
-   79|     86|    memset(&http, 0, sizeof http);
-   80|     86|    memset(&vh, 0, sizeof vh);
-   81|     86|    memset(&vlist, 0, sizeof vlist);
+   77|     89|    memset(&srv, 0, sizeof srv);
+   78|     89|    memset(&be, 0, sizeof be);
+   79|     89|    memset(&http, 0, sizeof http);
+   80|     89|    memset(&vh, 0, sizeof vh);
+   81|     89|    memset(&vlist, 0, sizeof vlist);
    82|       |
-   83|     86|    LIST_INIT(&srv.bes);
+   83|     89|    LIST_INIT(&srv.bes);
   ------------------
-  |  |   56|     86|#define LIST_INIT(head) do {                                            \
-  |  |   57|     86|        LIST_FIRST(head) = LIST_END(head);                              \
+  |  |   56|     89|#define LIST_INIT(head) do {                                            \
+  |  |   57|     89|        LIST_FIRST(head) = LIST_END(head);                              \
   |  |  ------------------
-  |  |  |  |   36|     86|#define LIST_FIRST(head)                ((head)->lh_first)
+  |  |  |  |   36|     89|#define LIST_FIRST(head)                ((head)->lh_first)
   |  |  ------------------
   |  |                       LIST_FIRST(head) = LIST_END(head);                              \
   |  |  ------------------
-  |  |  |  |   39|     86|#define LIST_END(head)                  NULL
+  |  |  |  |   39|     89|#define LIST_END(head)                  NULL
   |  |  ------------------
-  |  |   58|     86|} while (0)
+  |  |   58|     89|} while (0)
   |  |  ------------------
-  |  |  |  Branch (58:10): [Folded, False: 86]
+  |  |  |  Branch (58:10): [Folded, False: 89]
   |  |  ------------------
   ------------------
-   84|     86|    LIST_INIT(&vlist);
+   84|     89|    LIST_INIT(&vlist);
   ------------------
-  |  |   56|     86|#define LIST_INIT(head) do {                                            \
-  |  |   57|     86|        LIST_FIRST(head) = LIST_END(head);                              \
+  |  |   56|     89|#define LIST_INIT(head) do {                                            \
+  |  |   57|     89|        LIST_FIRST(head) = LIST_END(head);                              \
   |  |  ------------------
-  |  |  |  |   36|     86|#define LIST_FIRST(head)                ((head)->lh_first)
+  |  |  |  |   36|     89|#define LIST_FIRST(head)                ((head)->lh_first)
   |  |  ------------------
   |  |                       LIST_FIRST(head) = LIST_END(head);                              \
   |  |  ------------------
-  |  |  |  |   39|     86|#define LIST_END(head)                  NULL
+  |  |  |  |   39|     89|#define LIST_END(head)                  NULL
   |  |  ------------------
-  |  |   58|     86|} while (0)
+  |  |   58|     89|} while (0)
   |  |  ------------------
-  |  |  |  Branch (58:10): [Folded, False: 86]
-  |  |  ------------------
-  ------------------
-   85|     86|    vh.klog = kl;
-   86|     86|    LIST_INSERT_HEAD(&vlist, &vh, np);
-  ------------------
-  |  |   81|     86|#define LIST_INSERT_HEAD(head, elm, field) do {                         \
-  |  |   82|     86|        if (((elm)->field.le_next = (head)->lh_first) != NULL)          \
-  |  |  ------------------
-  |  |  |  Branch (82:13): [True: 0, False: 86]
-  |  |  ------------------
-  |  |   83|     86|                (head)->lh_first->field.le_prev = &(elm)->field.le_next;\
-  |  |   84|     86|        (head)->lh_first = (elm);                                       \
-  |  |   85|     86|        (elm)->field.le_prev = &(head)->lh_first;                       \
-  |  |   86|     86|} while (0)
-  |  |  ------------------
-  |  |  |  Branch (86:10): [Folded, False: 86]
+  |  |  |  Branch (58:10): [Folded, False: 89]
   |  |  ------------------
   ------------------
-   87|     86|    http.vhosts = &vlist;
-   88|     86|    be.id = 1;
-   89|     86|    be.proto = "http";
-   90|     86|    be.klog = kl;
-   91|     86|    be.arg = &http;
-   92|     86|    LIST_INSERT_HEAD(&srv.bes, &be, np);
+   85|     89|    vh.klog = kl;
+   86|     89|    LIST_INSERT_HEAD(&vlist, &vh, np);
   ------------------
-  |  |   81|     86|#define LIST_INSERT_HEAD(head, elm, field) do {                         \
-  |  |   82|     86|        if (((elm)->field.le_next = (head)->lh_first) != NULL)          \
+  |  |   81|     89|#define LIST_INSERT_HEAD(head, elm, field) do {                         \
+  |  |   82|     89|        if (((elm)->field.le_next = (head)->lh_first) != NULL)          \
   |  |  ------------------
-  |  |  |  Branch (82:13): [True: 0, False: 86]
+  |  |  |  Branch (82:13): [True: 0, False: 89]
   |  |  ------------------
-  |  |   83|     86|                (head)->lh_first->field.le_prev = &(elm)->field.le_next;\
-  |  |   84|     86|        (head)->lh_first = (elm);                                       \
-  |  |   85|     86|        (elm)->field.le_prev = &(head)->lh_first;                       \
-  |  |   86|     86|} while (0)
+  |  |   83|     89|                (head)->lh_first->field.le_prev = &(elm)->field.le_next;\
+  |  |   84|     89|        (head)->lh_first = (elm);                                       \
+  |  |   85|     89|        (elm)->field.le_prev = &(head)->lh_first;                       \
+  |  |   86|     89|} while (0)
   |  |  ------------------
-  |  |  |  Branch (86:10): [Folded, False: 86]
+  |  |  |  Branch (86:10): [Folded, False: 89]
   |  |  ------------------
   ------------------
-   93|     86|    srv.ppc = ppc;
-   94|     86|    srv.klog = kl;
-   95|     86|    if(sv[1] < FD_SETSIZE)
+   87|     89|    http.vhosts = &vlist;
+   88|     89|    be.id = 1;
+   89|     89|    be.proto = "http";
+   90|     89|    be.klog = kl;
+   91|     89|    be.arg = &http;
+   92|     89|    LIST_INSERT_HEAD(&srv.bes, &be, np);
   ------------------
-  |  Branch (95:8): [True: 86, False: 0]
+  |  |   81|     89|#define LIST_INSERT_HEAD(head, elm, field) do {                         \
+  |  |   82|     89|        if (((elm)->field.le_next = (head)->lh_first) != NULL)          \
+  |  |  ------------------
+  |  |  |  Branch (82:13): [True: 0, False: 89]
+  |  |  ------------------
+  |  |   83|     89|                (head)->lh_first->field.le_prev = &(elm)->field.le_next;\
+  |  |   84|     89|        (head)->lh_first = (elm);                                       \
+  |  |   85|     89|        (elm)->field.le_prev = &(head)->lh_first;                       \
+  |  |   86|     89|} while (0)
+  |  |  ------------------
+  |  |  |  Branch (86:10): [Folded, False: 89]
+  |  |  ------------------
   ------------------
-   96|     86|        srv.ppc_backend[sv[1]] = &be;
+   93|     89|    srv.ppc = ppc;
+   94|     89|    srv.klog = kl;
+   95|     89|    if(sv[1] < FD_SETSIZE)
+  ------------------
+  |  Branch (95:8): [True: 89, False: 0]
+  ------------------
+   96|     89|        srv.ppc_backend[sv[1]] = &be;
    97|       |
-   98|     86|    (void) ppc_register(ppc, PPC_CMD_NOP, server_ppc_cb_nop, &srv);
-   99|     86|    (void) ppc_register(ppc, PPC_CMD_LOG_ADD, server_ppc_cb_log_add, &srv);
-  100|     86|    (void) ppc_register(ppc, PPC_CMD_LOG_GET, server_ppc_cb_log_get, &srv);
-  101|     86|    (void) ppc_register(ppc, PPC_CMD_ACCESS_LOG, server_ppc_cb_access_log, &srv);
-  102|     86|    (void) ppc_register(ppc, PPC_CMD_FORK_CHILD, server_ppc_cb_fork_child, &empty_server);
+   98|     89|    (void) ppc_register(ppc, PPC_CMD_NOP, server_ppc_cb_nop, &srv);
+   99|     89|    (void) ppc_register(ppc, PPC_CMD_LOG_ADD, server_ppc_cb_log_add, &srv);
+  100|     89|    (void) ppc_register(ppc, PPC_CMD_LOG_GET, server_ppc_cb_log_get, &srv);
+  101|     89|    (void) ppc_register(ppc, PPC_CMD_ACCESS_LOG, server_ppc_cb_access_log, &srv);
+  102|     89|    (void) ppc_register(ppc, PPC_CMD_FORK_CHILD, server_ppc_cb_fork_child, &empty_server);
   103|       |
-  104|  2.75k|    for(i = 0; i < 64; ++i)
+  104|  2.95k|    for(i = 0; i < 64; ++i)
   ------------------
-  |  Branch (104:16): [True: 2.72k, False: 37]
+  |  Branch (104:16): [True: 2.91k, False: 40]
   ------------------
-  105|  2.72k|    {
-  106|  2.72k|        n = ppc_read(ppc, sv[1], &cmd, buf, sizeof buf);
-  107|  2.72k|        if(n < 0)
+  105|  2.91k|    {
+  106|  2.91k|        n = ppc_read(ppc, sv[1], &cmd, buf, sizeof buf);
+  107|  2.91k|        if(n < 0)
   ------------------
-  |  Branch (107:12): [True: 49, False: 2.67k]
+  |  Branch (107:12): [True: 49, False: 2.86k]
   ------------------
   108|     49|            break;
-  109|  2.67k|        (void) ppc_dispatch(ppc, sv[1], cmd, buf, (size_t) n);
-  110|  2.67k|    }
+  109|  2.86k|        (void) ppc_dispatch(ppc, sv[1], cmd, buf, (size_t) n);
+  110|  2.86k|    }
   111|       |
   112|       |    ctx->server = NULL;
-  113|     86|    klog_close(kl);
-  114|     86|    ppc_free(ppc);
-  115|     86|    close(sv[1]);
-  116|     86|}
+  113|     89|    klog_close(kl);
+  114|     89|    ppc_free(ppc);
+  115|     89|    close(sv[1]);
+  116|     89|}
 fuzz_ipc.c:fuzz_keyproxy:
   120|     17|{
   121|     17|    static EVP_PKEY *rsa_key = NULL;
@@ -238,303 +238,303 @@ fuzz_ipc.c:fuzz_keyproxy:
   147|     17|}
 
 u_malloc:
-   62|     19|{
-   63|     19|    return u_memory_fns.f_malloc(sz);
-   64|     19|}
+   62|     24|{
+   63|     24|    return u_memory_fns.f_malloc(sz);
+   64|     24|}
 u_zalloc:
-   74|    277|{
-   75|    277|    return u_memory_fns.f_calloc(1, sz);
-   76|    277|}
+   74|    291|{
+   75|    291|    return u_memory_fns.f_calloc(1, sz);
+   76|    291|}
 u_free:
-   86|    296|{
-   87|    296|    if (ptr)
+   86|    315|{
+   87|    315|    if (ptr)
   ------------------
-  |  Branch (87:9): [True: 296, False: 0]
+  |  Branch (87:9): [True: 315, False: 0]
   ------------------
-   88|    296|        u_memory_fns.f_free(ptr);
-   89|    296|}
+   88|    315|        u_memory_fns.f_free(ptr);
+   89|    315|}
 
 ppc_register:
-   30|    430|{
-   31|    430|    dbg_err_if (ppc == NULL);
+   30|    445|{
+   31|    445|    dbg_err_if (ppc == NULL);
   ------------------
-  |  |  626|    430|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    445|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 430]
-  |  |  |  Branch (626:77): [Folded, False: 430]
+  |  |  |  Branch (626:50): [True: 0, False: 445]
+  |  |  |  Branch (626:77): [Folded, False: 445]
   |  |  ------------------
   ------------------
-   32|    430|    dbg_err_if (cb == NULL);
+   32|    445|    dbg_err_if (cb == NULL);
   ------------------
-  |  |  626|    430|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    445|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 430]
-  |  |  |  Branch (626:77): [Folded, False: 430]
+  |  |  |  Branch (626:50): [True: 0, False: 445]
+  |  |  |  Branch (626:77): [Folded, False: 445]
   |  |  ------------------
   ------------------
    33|       |
-   34|    430|    ppc->ftb[cmd] = cb;
-   35|    430|    ppc->arg[cmd] = arg;
+   34|    445|    ppc->ftb[cmd] = cb;
+   35|    445|    ppc->arg[cmd] = arg;
    36|       |
-   37|    430|    return 0;
+   37|    445|    return 0;
    38|      0|err:
    39|      0|    return ~0;
-   40|    430|}
+   40|    445|}
 ppc_read:
-  120|  2.72k|{
-  121|  2.72k|    ppc_header_t h;
-  122|  2.72k|    ssize_t n;
-  123|  2.72k|    int64_t deadline = 0;
+  120|  2.91k|{
+  121|  2.91k|    ppc_header_t h;
+  122|  2.91k|    ssize_t n;
+  123|  2.91k|    int64_t deadline = 0;
   124|       |
-  125|  2.72k|    dbg_return_if (ppc == NULL, -1);
+  125|  2.91k|    dbg_return_if (ppc == NULL, -1);
   ------------------
-  |  |  619|  2.72k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  2.91k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 2.72k]
-  |  |  |  Branch (619:79): [Folded, False: 2.72k]
-  |  |  ------------------
-  ------------------
-  126|  2.72k|    dbg_return_if (pcmd == NULL, -1);
-  ------------------
-  |  |  619|  2.72k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
-  |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 2.72k]
-  |  |  |  Branch (619:79): [Folded, False: 2.72k]
+  |  |  |  Branch (619:50): [True: 0, False: 2.91k]
+  |  |  |  Branch (619:79): [Folded, False: 2.91k]
   |  |  ------------------
   ------------------
-  127|  2.72k|    dbg_return_if (data == NULL, -1);
+  126|  2.91k|    dbg_return_if (pcmd == NULL, -1);
   ------------------
-  |  |  619|  2.72k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  2.91k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 2.72k]
-  |  |  |  Branch (619:79): [Folded, False: 2.72k]
+  |  |  |  Branch (619:50): [True: 0, False: 2.91k]
+  |  |  |  Branch (619:79): [Folded, False: 2.91k]
   |  |  ------------------
   ------------------
-  128|  2.72k|    dbg_return_if (fd < 0, -1);
+  127|  2.91k|    dbg_return_if (data == NULL, -1);
   ------------------
-  |  |  619|  2.72k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  2.91k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 2.72k]
-  |  |  |  Branch (619:79): [Folded, False: 2.72k]
+  |  |  |  Branch (619:50): [True: 0, False: 2.91k]
+  |  |  |  Branch (619:79): [Folded, False: 2.91k]
+  |  |  ------------------
+  ------------------
+  128|  2.91k|    dbg_return_if (fd < 0, -1);
+  ------------------
+  |  |  619|  2.91k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  ------------------
+  |  |  |  Branch (619:50): [True: 0, False: 2.91k]
+  |  |  |  Branch (619:79): [Folded, False: 2.91k]
   |  |  ------------------
   ------------------
   129|       |
-  130|  2.72k|    n = ppc_do_read(fd, (char*)&h, sizeof h, &deadline);
-  131|  2.72k|    if(n <= 0) /* error or eof */
+  130|  2.91k|    n = ppc_do_read(fd, (char*)&h, sizeof h, &deadline);
+  131|  2.91k|    if(n <= 0) /* error or eof */
   ------------------
-  |  Branch (131:8): [True: 1.84k, False: 874]
+  |  Branch (131:8): [True: 2.02k, False: 885]
   ------------------
-  132|  1.84k|        return n;
+  132|  2.02k|        return n;
   133|       |
   134|       |    /* Even NOP has a payload. Reserve zero for EOF between frames. */
-  135|    874|    dbg_return_ifm (!h.size || h.size > size || h.size > PPC_MAX_DATA_SIZE, -1,
+  135|    885|    dbg_return_ifm (!h.size || h.size > size || h.size > PPC_MAX_DATA_SIZE, -1,
   ------------------
-  |  |  622|    874|        dbg_return_if(expr, err);
+  |  |  622|    885|        dbg_return_if(expr, err);
   |  |  ------------------
-  |  |  |  |  619|  3.49k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  |  |  619|  3.53k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  |  |  ------------------
-  |  |  |  |  |  Branch (619:51): [True: 1, False: 873]
-  |  |  |  |  |  Branch (619:51): [True: 1, False: 872]
-  |  |  |  |  |  Branch (619:51): [True: 0, False: 872]
-  |  |  |  |  |  Branch (619:79): [Folded, False: 872]
+  |  |  |  |  |  Branch (619:51): [True: 1, False: 884]
+  |  |  |  |  |  Branch (619:51): [True: 1, False: 883]
+  |  |  |  |  |  Branch (619:51): [True: 0, False: 883]
+  |  |  |  |  |  Branch (619:79): [Folded, False: 883]
   |  |  |  |  ------------------
   |  |  ------------------
   ------------------
-  136|    872|            "ppc error h.cmd: %d, h.size: %lu", h.cmd, (unsigned long) h.size); 
+  136|    883|            "ppc error h.cmd: %d, h.size: %lu", h.cmd, (unsigned long) h.size); 
   137|       |
-  138|    872|    if(ppc_do_read(fd, data, h.size, &deadline) < 0)
+  138|    883|    if(ppc_do_read(fd, data, h.size, &deadline) < 0)
   ------------------
-  |  Branch (138:8): [True: 5, False: 867]
+  |  Branch (138:8): [True: 5, False: 878]
   ------------------
   139|      5|        return -1;
   140|       |
-  141|    867|    *pcmd = h.cmd;
+  141|    878|    *pcmd = h.cmd;
   142|       |
-  143|    867|    return h.size;
-  144|    872|}
+  143|    878|    return h.size;
+  144|    883|}
 ppc_dispatch:
-  147|  2.67k|{
-  148|  2.67k|    dbg_err_if (ppc == NULL);
+  147|  2.86k|{
+  148|  2.86k|    dbg_err_if (ppc == NULL);
   ------------------
-  |  |  626|  2.67k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  2.86k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 2.67k]
-  |  |  |  Branch (626:77): [Folded, False: 2.67k]
+  |  |  |  Branch (626:50): [True: 0, False: 2.86k]
+  |  |  |  Branch (626:77): [Folded, False: 2.86k]
   |  |  ------------------
   ------------------
-  149|  2.67k|    dbg_err_if (ppc->ftb[cmd] == NULL);
+  149|  2.86k|    dbg_err_if (ppc->ftb[cmd] == NULL);
   ------------------
-  |  |  626|  2.67k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  2.86k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 194, False: 2.47k]
-  |  |  |  Branch (626:77): [Folded, False: 2.47k]
+  |  |  |  Branch (626:50): [True: 200, False: 2.66k]
+  |  |  |  Branch (626:77): [Folded, False: 2.66k]
   |  |  ------------------
   ------------------
   150|       |
-  151|  2.47k|    ppc->ftb[cmd](ppc, fd, cmd, data, size, ppc->arg[cmd]);
+  151|  2.66k|    ppc->ftb[cmd](ppc, fd, cmd, data, size, ppc->arg[cmd]);
   152|       |
-  153|  2.47k|    return 0;
-  154|    194|err:
-  155|    194|    return ~0;
-  156|  2.67k|}
+  153|  2.66k|    return 0;
+  154|    200|err:
+  155|    200|    return ~0;
+  156|  2.86k|}
 ppc_free:
-  159|     86|{
+  159|     89|{
   160|       |    U_FREE(ppc);
   ------------------
-  |  |   47|     86|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|     89|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 86]
+  |  |  |  Branch (47:60): [Folded, False: 89]
   |  |  ------------------
   ------------------
-  161|     86|    return 0;
-  162|     86|}
+  161|     89|    return 0;
+  162|     89|}
 ppc_create:
-  165|     86|{
-  166|     86|    ppc_t *ppc = NULL;
+  165|     89|{
+  166|     89|    ppc_t *ppc = NULL;
   167|       |
-  168|     86|    dbg_err_if (pppc == NULL);
+  168|     89|    dbg_err_if (pppc == NULL);
   ------------------
-  |  |  626|     86|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     89|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 86]
-  |  |  |  Branch (626:77): [Folded, False: 86]
+  |  |  |  Branch (626:50): [True: 0, False: 89]
+  |  |  |  Branch (626:77): [Folded, False: 89]
   |  |  ------------------
   ------------------
   169|       |    
-  170|     86|    ppc = u_zalloc(sizeof(ppc_t));
-  171|     86|    dbg_err_if(ppc == NULL);
+  170|     89|    ppc = u_zalloc(sizeof(ppc_t));
+  171|     89|    dbg_err_if(ppc == NULL);
   ------------------
-  |  |  626|     86|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     89|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 86]
-  |  |  |  Branch (626:77): [Folded, False: 86]
+  |  |  |  Branch (626:50): [True: 0, False: 89]
+  |  |  |  Branch (626:77): [Folded, False: 89]
   |  |  ------------------
   ------------------
   172|       |
-  173|     86|    *pppc = ppc;
+  173|     89|    *pppc = ppc;
   174|       |
-  175|     86|    return 0;
+  175|     89|    return 0;
   176|      0|err:
   177|      0|    return ~0;
-  178|     86|}
+  178|     89|}
 ppc.c:ppc_do_read:
-   45|  3.59k|{
-   46|  3.59k|    size_t done = 0;
-   47|  3.59k|    ssize_t n;
+   45|  3.79k|{
+   46|  3.79k|    size_t done = 0;
+   47|  3.79k|    ssize_t n;
    48|       |
-   49|  3.59k|    dbg_return_if (fd < 0, -1);
+   49|  3.79k|    dbg_return_if (fd < 0, -1);
   ------------------
-  |  |  619|  3.59k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  3.79k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 3.59k]
-  |  |  |  Branch (619:79): [Folded, False: 3.59k]
+  |  |  |  Branch (619:50): [True: 0, False: 3.79k]
+  |  |  |  Branch (619:79): [Folded, False: 3.79k]
   |  |  ------------------
   ------------------
-   50|  3.59k|    dbg_return_if (data == NULL, -1);
+   50|  3.79k|    dbg_return_if (data == NULL, -1);
   ------------------
-  |  |  619|  3.59k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  3.79k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 3.59k]
-  |  |  |  Branch (619:79): [Folded, False: 3.59k]
+  |  |  |  Branch (619:50): [True: 0, False: 3.79k]
+  |  |  |  Branch (619:79): [Folded, False: 3.79k]
   |  |  ------------------
   ------------------
    51|       |
-   52|  5.38k|    while(done < size)
+   52|  5.60k|    while(done < size)
   ------------------
-  |  Branch (52:11): [True: 3.64k, False: 1.74k]
+  |  Branch (52:11): [True: 3.84k, False: 1.76k]
   ------------------
-   53|  3.64k|    {
-   54|  3.64k|        if(*deadline && timerm_wait_until(&fd, TIMERM_WAIT_READ, *deadline))
+   53|  3.84k|    {
+   54|  3.84k|        if(*deadline && timerm_wait_until(&fd, TIMERM_WAIT_READ, *deadline))
   ------------------
-  |  Branch (54:12): [True: 918, False: 2.72k]
-  |  Branch (54:25): [True: 0, False: 918]
+  |  Branch (54:12): [True: 929, False: 2.91k]
+  |  Branch (54:25): [True: 0, False: 929]
   ------------------
    55|      0|            return -1;
-   56|  3.64k|        n = read(fd, data + done, size - done);
-   57|  3.64k|        if(n < 0 && errno == EINTR)
+   56|  3.84k|        n = read(fd, data + done, size - done);
+   57|  3.84k|        if(n < 0 && errno == EINTR)
   ------------------
-  |  Branch (57:12): [True: 0, False: 3.64k]
+  |  Branch (57:12): [True: 0, False: 3.84k]
   |  Branch (57:21): [True: 0, False: 0]
   ------------------
    58|      0|            continue;
-   59|  3.64k|        if(n <= 0)
+   59|  3.84k|        if(n <= 0)
   ------------------
-  |  Branch (59:12): [True: 1.85k, False: 1.78k]
+  |  Branch (59:12): [True: 2.03k, False: 1.80k]
   ------------------
-   60|  1.85k|            return (n == 0 && !*deadline) ? 0 : -1;
+   60|  2.03k|            return (n == 0 && !*deadline) ? 0 : -1;
   ------------------
-  |  Branch (60:21): [True: 1.85k, False: 0]
-  |  Branch (60:31): [True: 1.80k, False: 47]
+  |  Branch (60:21): [True: 2.03k, False: 0]
+  |  Branch (60:31): [True: 1.98k, False: 47]
   ------------------
-   61|  1.78k|        if(!*deadline)
+   61|  1.80k|        if(!*deadline)
   ------------------
-  |  Branch (61:12): [True: 916, False: 871]
+  |  Branch (61:12): [True: 927, False: 882]
   ------------------
-   62|    916|            *deadline = timerm_deadline(2);
-   63|  1.78k|        done += (size_t) n;
-   64|  1.78k|    }
+   62|    927|            *deadline = timerm_deadline(2);
+   63|  1.80k|        done += (size_t) n;
+   64|  1.80k|    }
    65|       |
-   66|  1.74k|    return (ssize_t) size;
-   67|  3.59k|}
+   66|  1.76k|    return (ssize_t) size;
+   67|  3.79k|}
 
 server_ppc_cb_access_log:
-   59|    745|{
-   60|    745|    server_t *s;
-   61|    745|    ppc_access_log_t la;
-   62|    745|    backend_t *be;
-   63|    745|    vhost_t *vhost;
-   64|    745|    vhost_list_t *vhost_list;
+   59|    807|{
+   60|    807|    server_t *s;
+   61|    807|    ppc_access_log_t la;
+   62|    807|    backend_t *be;
+   63|    807|    vhost_t *vhost;
+   64|    807|    vhost_list_t *vhost_list;
    65|       |
-   66|    745|    u_unused_args(ppc, cmd);
+   66|    807|    u_unused_args(ppc, cmd);
   ------------------
-  |  |   54|    745|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
+  |  |   54|    807|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
   ------------------
    67|       |
-   68|    745|    nop_err_if (vso == NULL);
+   68|    807|    nop_err_if (vso == NULL);
   ------------------
-  |  |  382|    745|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|    807|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 745]
-  |  |  |  Branch (382:74): [Folded, False: 745]
+  |  |  |  Branch (382:48): [True: 0, False: 807]
+  |  |  |  Branch (382:74): [Folded, False: 807]
   |  |  ------------------
   ------------------
-   69|    745|    nop_err_if (data == NULL || size != sizeof la);
+   69|    807|    nop_err_if (data == NULL || size != sizeof la);
   ------------------
-  |  |  382|  2.23k|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|  2.42k|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 745]
-  |  |  |  Branch (382:48): [True: 726, False: 19]
-  |  |  |  Branch (382:74): [Folded, False: 19]
+  |  |  |  Branch (382:48): [True: 0, False: 807]
+  |  |  |  Branch (382:48): [True: 786, False: 21]
+  |  |  |  Branch (382:74): [Folded, False: 21]
   |  |  ------------------
   ------------------
    70|       |
-   71|     19|    memcpy(&la, data, sizeof la);
-   72|     19|    s = (server_t *) vso;
-   73|     19|    nop_err_if(server_get_backend_by_ppc_fd(s, fd, &be) || la.bid != be->id);
+   71|     21|    memcpy(&la, data, sizeof la);
+   72|     21|    s = (server_t *) vso;
+   73|     21|    nop_err_if(server_get_backend_by_ppc_fd(s, fd, &be) || la.bid != be->id);
   ------------------
-  |  |  382|     57|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|     63|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 19]
-  |  |  |  Branch (382:48): [True: 6, False: 13]
-  |  |  |  Branch (382:74): [Folded, False: 13]
-  |  |  ------------------
-  ------------------
-   74|     13|    nop_err_if(la.vhostid < 0 || !(vhost_list = server_http_vhosts(be)));
-  ------------------
-  |  |  382|     33|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
-  |  |  ------------------
-  |  |  |  Branch (382:48): [True: 6, False: 7]
-  |  |  |  Branch (382:48): [True: 0, False: 7]
-  |  |  |  Branch (382:74): [Folded, False: 7]
+  |  |  |  Branch (382:48): [True: 0, False: 21]
+  |  |  |  Branch (382:48): [True: 6, False: 15]
+  |  |  |  Branch (382:74): [Folded, False: 15]
   |  |  ------------------
   ------------------
-   75|      7|    la.log[sizeof la.log - 1] = '\0';
+   74|     15|    nop_err_if(la.vhostid < 0 || !(vhost_list = server_http_vhosts(be)));
+  ------------------
+  |  |  382|     39|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  ------------------
+  |  |  |  Branch (382:48): [True: 6, False: 9]
+  |  |  |  Branch (382:48): [True: 0, False: 9]
+  |  |  |  Branch (382:74): [Folded, False: 9]
+  |  |  ------------------
+  ------------------
+   75|      9|    la.log[sizeof la.log - 1] = '\0';
    76|       |
-   77|      7|    dbg_err_if((vhost = vhost_list_get_n(vhost_list, la.vhostid)) == NULL);
+   77|      9|    dbg_err_if((vhost = vhost_list_get_n(vhost_list, la.vhostid)) == NULL);
   ------------------
-  |  |  626|      7|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|      9|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 1, False: 6]
+  |  |  |  Branch (626:50): [True: 3, False: 6]
   |  |  |  Branch (626:77): [Folded, False: 6]
   |  |  ------------------
   ------------------
@@ -554,8 +554,8 @@ server_ppc_cb_access_log:
   ------------------
    82|       |
    83|      6|    return 0;
-   84|    739|err:
-   85|    739|    return ~0;
+   84|    801|err:
+   85|    801|    return ~0;
    86|      6|}
 
 server_ppc_cb_fork_child:
@@ -611,93 +611,93 @@ server_ppc_cb_fork_child:
    75|    152|}
 
 syslog_to_klog:
-   31|     13|{
-   32|     13|    static int klog_lev[] = 
-   33|     13|    { 
-   34|     13|        KLOG_EMERG,
-   35|     13|        KLOG_ALERT,
-   36|     13|        KLOG_CRIT,
-   37|     13|        KLOG_ERR,
-   38|     13|        KLOG_WARNING,
-   39|     13|        KLOG_NOTICE,
-   40|     13|        KLOG_INFO,
-   41|     13|        KLOG_DEBUG
-   42|     13|    };
+   31|     18|{
+   32|     18|    static int klog_lev[] = 
+   33|     18|    { 
+   34|     18|        KLOG_EMERG,
+   35|     18|        KLOG_ALERT,
+   36|     18|        KLOG_CRIT,
+   37|     18|        KLOG_ERR,
+   38|     18|        KLOG_WARNING,
+   39|     18|        KLOG_NOTICE,
+   40|     18|        KLOG_INFO,
+   41|     18|        KLOG_DEBUG
+   42|     18|    };
    43|       |
-   44|     13|    if(level < LOG_EMERG || level > LOG_DEBUG)
+   44|     18|    if(level < LOG_EMERG || level > LOG_DEBUG)
   ------------------
-  |  Branch (44:8): [True: 1, False: 12]
+  |  Branch (44:8): [True: 6, False: 12]
   |  Branch (44:29): [True: 6, False: 6]
   ------------------
-   45|      7|        return KLOG_ALERT;
+   45|     12|        return KLOG_ALERT;
    46|       |
    47|      6|    return klog_lev[level];
-   48|     13|}
+   48|     18|}
 server_ppc_cb_log_add:
-   77|    626|{
-   78|    626|    server_t *s;
-   79|    626|    ppc_log_add_t la;
-   80|    626|    backend_t *be;
-   81|    626|    klog_t *kl;
+   77|    750|{
+   78|    750|    server_t *s;
+   79|    750|    ppc_log_add_t la;
+   80|    750|    backend_t *be;
+   81|    750|    klog_t *kl;
    82|       |
-   83|    626|    u_unused_args(ppc, cmd);
+   83|    750|    u_unused_args(ppc, cmd);
   ------------------
-  |  |   54|    626|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
+  |  |   54|    750|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
   ------------------
    84|       |
-   85|    626|    nop_err_if (vso == NULL);
+   85|    750|    nop_err_if (vso == NULL);
   ------------------
-  |  |  382|    626|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|    750|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 626]
-  |  |  |  Branch (382:74): [Folded, False: 626]
+  |  |  |  Branch (382:48): [True: 0, False: 750]
+  |  |  |  Branch (382:74): [Folded, False: 750]
   |  |  ------------------
   ------------------
-   86|    626|    nop_err_if (data == NULL || size != sizeof la);
+   86|    750|    nop_err_if (data == NULL || size != sizeof la);
   ------------------
-  |  |  382|  1.87k|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|  2.25k|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 626]
-  |  |  |  Branch (382:48): [True: 607, False: 19]
-  |  |  |  Branch (382:74): [Folded, False: 19]
+  |  |  |  Branch (382:48): [True: 0, False: 750]
+  |  |  |  Branch (382:48): [True: 726, False: 24]
+  |  |  |  Branch (382:74): [Folded, False: 24]
   |  |  ------------------
   ------------------
    87|       |
-   88|     19|    memcpy(&la, data, sizeof la);
-   89|     19|    s = (server_t *) vso;
-   90|     19|    nop_err_if(server_get_backend_by_ppc_fd(s, fd, &be) || la.bid != be->id);
+   88|     24|    memcpy(&la, data, sizeof la);
+   89|     24|    s = (server_t *) vso;
+   90|     24|    nop_err_if(server_get_backend_by_ppc_fd(s, fd, &be) || la.bid != be->id);
   ------------------
-  |  |  382|     57|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|     72|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 19]
-  |  |  |  Branch (382:48): [True: 6, False: 13]
-  |  |  |  Branch (382:74): [Folded, False: 13]
+  |  |  |  Branch (382:48): [True: 0, False: 24]
+  |  |  |  Branch (382:48): [True: 6, False: 18]
+  |  |  |  Branch (382:74): [Folded, False: 18]
   |  |  ------------------
   ------------------
-   91|     13|    la.log[sizeof la.log - 1] = '\0';
-   92|     13|    kl = be->klog ? be->klog : s->klog;
+   91|     18|    la.log[sizeof la.log - 1] = '\0';
+   92|     18|    kl = be->klog ? be->klog : s->klog;
   ------------------
-  |  Branch (92:10): [True: 13, False: 0]
+  |  Branch (92:10): [True: 18, False: 0]
   ------------------
    93|       |
    94|       |    /* log the line */
-   95|     13|    if(kl)
+   95|     18|    if(kl)
   ------------------
-  |  Branch (95:8): [True: 13, False: 0]
+  |  Branch (95:8): [True: 18, False: 0]
   ------------------
-   96|     13|        nop_err_if(klog(kl, syslog_to_klog(la.level), "%s", la.log));
+   96|     18|        nop_err_if(klog(kl, syslog_to_klog(la.level), "%s", la.log));
   ------------------
-  |  |  382|     13|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|     18|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 13]
-  |  |  |  Branch (382:74): [Folded, False: 13]
+  |  |  |  Branch (382:48): [True: 0, False: 18]
+  |  |  |  Branch (382:74): [Folded, False: 18]
   |  |  ------------------
   ------------------
    97|       |
-   98|     13|    return 0;
-   99|    613|err:
-  100|    613|    return ~0;
-  101|     13|}
+   98|     18|    return 0;
+   99|    732|err:
+  100|    732|    return ~0;
+  101|     18|}
 
 server_ppc_cb_log_get:
    74|    120|{
@@ -778,154 +778,154 @@ server_ppc_cb_log_get:
   108|      0|}
 
 server_ppc_cb_nop:
-   50|    307|{
-   51|    307|    u_unused_args(ppc, fd, cmd, data, size, vso);
+   50|    306|{
+   51|    306|    u_unused_args(ppc, fd, cmd, data, size, vso);
   ------------------
-  |  |   54|    307|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
+  |  |   54|    306|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
   ------------------
    52|       |
    53|       |    u_dbg("ppc nop cmd callback");
   ------------------
-  |  |  612|    307|    #define u_dbg(...)                  dbg_nop()
+  |  |  612|    306|    #define u_dbg(...)                  dbg_nop()
   |  |  ------------------
-  |  |  |  |  611|    307|    #define dbg_nop()                   isspace(0)
+  |  |  |  |  611|    306|    #define dbg_nop()                   isspace(0)
   |  |  ------------------
   ------------------
-   54|    307|    return 0;
-   55|    307|}
+   54|    306|    return 0;
+   55|    306|}
 
 server_http_vhosts:
-  395|      7|{
-  396|      7|    if(!be->arg || !be->proto ||
+  395|      9|{
+  396|      9|    if(!be->arg || !be->proto ||
   ------------------
-  |  Branch (396:8): [True: 0, False: 7]
-  |  Branch (396:20): [True: 0, False: 7]
+  |  Branch (396:8): [True: 0, False: 9]
+  |  Branch (396:20): [True: 0, False: 9]
   ------------------
-  397|      7|            (strcasecmp(be->proto, "http") && strcasecmp(be->proto, "https")))
+  397|      9|            (strcasecmp(be->proto, "http") && strcasecmp(be->proto, "https")))
   ------------------
-  |  Branch (397:14): [True: 0, False: 7]
+  |  Branch (397:14): [True: 0, False: 9]
   |  Branch (397:47): [True: 0, False: 0]
   ------------------
   398|      0|        return NULL;
-  399|      7|    return http_get_vhost_list(be->arg);
-  400|      7|}
+  399|      9|    return http_get_vhost_list(be->arg);
+  400|      9|}
 server_get_backend_by_ppc_fd:
- 1690|    190|{
- 1691|    190|    nop_return_if(!s || !pbe || fd < 0 || fd >= FD_SETSIZE, ~0);
+ 1690|    197|{
+ 1691|    197|    nop_return_if(!s || !pbe || fd < 0 || fd >= FD_SETSIZE, ~0);
   ------------------
-  |  |  381|  1.33k|#define nop_return_if(expr, err)       do { if(expr) return err; } while(0)
+  |  |  381|  1.37k|#define nop_return_if(expr, err)       do { if(expr) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (381:48): [True: 0, False: 190]
-  |  |  |  Branch (381:48): [True: 0, False: 190]
-  |  |  |  Branch (381:48): [True: 0, False: 190]
-  |  |  |  Branch (381:48): [True: 0, False: 190]
-  |  |  |  Branch (381:74): [Folded, False: 190]
+  |  |  |  Branch (381:48): [True: 0, False: 197]
+  |  |  |  Branch (381:48): [True: 0, False: 197]
+  |  |  |  Branch (381:48): [True: 0, False: 197]
+  |  |  |  Branch (381:48): [True: 0, False: 197]
+  |  |  |  Branch (381:74): [Folded, False: 197]
   |  |  ------------------
   ------------------
- 1692|    190|    *pbe = s->ppc_backend[fd];
- 1693|    190|    return *pbe ? 0 : ~0;
+ 1692|    197|    *pbe = s->ppc_backend[fd];
+ 1693|    197|    return *pbe ? 0 : ~0;
   ------------------
-  |  Branch (1693:12): [True: 38, False: 152]
+  |  Branch (1693:12): [True: 45, False: 152]
   ------------------
- 1694|    190|}
+ 1694|    197|}
 
 http_get_vhost_list:
-  189|      7|{
-  190|      7|    dbg_err_if(http == NULL);
+  189|      9|{
+  190|      9|    dbg_err_if(http == NULL);
   ------------------
-  |  |  626|      7|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|      9|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 7]
-  |  |  |  Branch (626:77): [Folded, False: 7]
+  |  |  |  Branch (626:50): [True: 0, False: 9]
+  |  |  |  Branch (626:77): [Folded, False: 9]
   |  |  ------------------
   ------------------
   191|       |
-  192|      7|    return http->vhosts;
+  192|      9|    return http->vhosts;
   193|      0|err:
   194|       |    return NULL;
-  195|      7|}
+  195|      9|}
 
 vhost_list_get_n:
-   90|      7|{
-   91|      7|    vhost_t *item;
+   90|      9|{
+   91|      9|    vhost_t *item;
    92|       |
-   93|      7|    LIST_FOREACH(item, vs, np)
+   93|      9|    LIST_FOREACH(item, vs, np)
   ------------------
-  |  |   50|      7|        for((var) = LIST_FIRST(head);                                   \
+  |  |   50|      9|        for((var) = LIST_FIRST(head);                                   \
   |  |  ------------------
-  |  |  |  |   36|      7|#define LIST_FIRST(head)                ((head)->lh_first)
+  |  |  |  |   36|      9|#define LIST_FIRST(head)                ((head)->lh_first)
   |  |  ------------------
-  |  |   51|      8|            (var)!= LIST_END(head);                                     \
+  |  |   51|     12|            (var)!= LIST_END(head);                                     \
   |  |  ------------------
-  |  |  |  |   39|      8|#define LIST_END(head)                  NULL
+  |  |  |  |   39|     12|#define LIST_END(head)                  NULL
   |  |  ------------------
-  |  |  |  Branch (51:13): [True: 7, False: 1]
+  |  |  |  Branch (51:13): [True: 9, False: 3]
   |  |  ------------------
-  |  |   52|      7|            (var) = LIST_NEXT(var, field))
+  |  |   52|      9|            (var) = LIST_NEXT(var, field))
   |  |  ------------------
-  |  |  |  |   45|      1|#define LIST_NEXT(elm, field)           ((elm)->field.le_next)
+  |  |  |  |   45|      3|#define LIST_NEXT(elm, field)           ((elm)->field.le_next)
   |  |  ------------------
   ------------------
-   94|      7|    {
-   95|      7|        if(n-- == 0)
+   94|      9|    {
+   95|      9|        if(n-- == 0)
   ------------------
-  |  Branch (95:12): [True: 6, False: 1]
+  |  Branch (95:12): [True: 6, False: 3]
   ------------------
    96|      6|            return item;
-   97|      7|    }
+   97|      9|    }
    98|       |
-   99|      1|    return NULL; /* not found */
-  100|      7|}
+   99|      3|    return NULL; /* not found */
+  100|      9|}
 
 klog_new:
-   20|     86|{
-   21|     86|    klog_t *kl;
+   20|     89|{
+   21|     89|    klog_t *kl;
    22|       |
-   23|     86|    dbg_return_if (pkl == NULL, ~0);
+   23|     89|    dbg_return_if (pkl == NULL, ~0);
   ------------------
-  |  |  619|     86|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     89|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 86]
-  |  |  |  Branch (619:79): [Folded, False: 86]
+  |  |  |  Branch (619:50): [True: 0, False: 89]
+  |  |  |  Branch (619:79): [Folded, False: 89]
   |  |  ------------------
   ------------------
    24|       |
-   25|     86|    kl = u_zalloc(sizeof(klog_t));
-   26|     86|    dbg_err_if (kl == NULL);
+   25|     89|    kl = u_zalloc(sizeof(klog_t));
+   26|     89|    dbg_err_if (kl == NULL);
   ------------------
-  |  |  626|     86|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     89|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 86]
-  |  |  |  Branch (626:77): [Folded, False: 86]
+  |  |  |  Branch (626:50): [True: 0, False: 89]
+  |  |  |  Branch (626:77): [Folded, False: 89]
   |  |  ------------------
   ------------------
    27|       |
-   28|     86|    kl->threshold = threshold;
-   29|     86|    u_strlcpy(kl->ident, ident ? ident : "", sizeof kl->ident);
+   28|     89|    kl->threshold = threshold;
+   29|     89|    u_strlcpy(kl->ident, ident ? ident : "", sizeof kl->ident);
   ------------------
-  |  Branch (29:26): [True: 0, False: 86]
+  |  Branch (29:26): [True: 0, False: 89]
   ------------------
    30|       |
    31|       |    /* check the supplied type */
-   32|     86|    switch (type)
-   33|     86|    {
-   34|     86|        case KLOG_TYPE_MEM:
+   32|     89|    switch (type)
+   33|     89|    {
+   34|     89|        case KLOG_TYPE_MEM:
   ------------------
-  |  Branch (34:9): [True: 86, False: 0]
+  |  Branch (34:9): [True: 89, False: 0]
   ------------------
-   35|     86|        case KLOG_TYPE_FILE:
+   35|     89|        case KLOG_TYPE_FILE:
   ------------------
-  |  Branch (35:9): [True: 0, False: 86]
+  |  Branch (35:9): [True: 0, False: 89]
   ------------------
-   36|     86|        case KLOG_TYPE_SYSLOG:
+   36|     89|        case KLOG_TYPE_SYSLOG:
   ------------------
-  |  Branch (36:9): [True: 0, False: 86]
+  |  Branch (36:9): [True: 0, False: 89]
   ------------------
-   37|     86|            kl->type = type;
-   38|     86|            break;
+   37|     89|            kl->type = type;
+   38|     89|            break;
    39|      0|        default:
   ------------------
-  |  Branch (39:9): [True: 0, False: 86]
+  |  Branch (39:9): [True: 0, False: 89]
   ------------------
    40|      0|            warn_err("bad klog_t type !");
   ------------------
@@ -952,12 +952,12 @@ klog_new:
   |  |  |  |  ------------------
   |  |  ------------------
   ------------------
-   41|     86|    }
+   41|     89|    }
    42|       |
    43|       |    /* push out the klog_t object */
-   44|     86|    *pkl = kl;
+   44|     89|    *pkl = kl;
    45|       |    
-   46|     86|    return 0;
+   46|     89|    return 0;
    47|      0|err:
    48|       |    U_FREE(kl);
   ------------------
@@ -967,233 +967,233 @@ klog_new:
   |  |  ------------------
   ------------------
    49|      0|    return ~0;
-   50|     86|}
+   50|     89|}
 
 klog_open:
-  105|     86|{
-  106|     86|    int rv;
-  107|     86|    klog_t *kl = NULL;
+  105|     89|{
+  106|     89|    int rv;
+  107|     89|    klog_t *kl = NULL;
   108|       |
-  109|     86|    dbg_return_if (pkl == NULL, ~0);
+  109|     89|    dbg_return_if (pkl == NULL, ~0);
   ------------------
-  |  |  619|     86|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     89|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 86]
-  |  |  |  Branch (619:79): [Folded, False: 86]
+  |  |  |  Branch (619:50): [True: 0, False: 89]
+  |  |  |  Branch (619:79): [Folded, False: 89]
   |  |  ------------------
   ------------------
-  110|     86|    dbg_return_if (ka == NULL, ~0);
+  110|     89|    dbg_return_if (ka == NULL, ~0);
   ------------------
-  |  |  619|     86|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     89|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 86]
-  |  |  |  Branch (619:79): [Folded, False: 86]
+  |  |  |  Branch (619:50): [True: 0, False: 89]
+  |  |  |  Branch (619:79): [Folded, False: 89]
   |  |  ------------------
   ------------------
   111|       |
   112|       |    /* create a klog_t object: each per-type init will create and stick 
   113|       |     * its klog_*_t obj */
-  114|     86|    dbg_err_if (klog_new(ka->type, ka->threshold, ka->ident, &kl));
+  114|     89|    dbg_err_if (klog_new(ka->type, ka->threshold, ka->ident, &kl));
   ------------------
-  |  |  626|     86|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     89|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 86]
-  |  |  |  Branch (626:77): [Folded, False: 86]
+  |  |  |  Branch (626:50): [True: 0, False: 89]
+  |  |  |  Branch (626:77): [Folded, False: 89]
   |  |  ------------------
   ------------------
   115|       |
-  116|     86|    switch (ka->type)
-  117|     86|    {
-  118|     86|        case KLOG_TYPE_MEM:
+  116|     89|    switch (ka->type)
+  117|     89|    {
+  118|     89|        case KLOG_TYPE_MEM:
   ------------------
-  |  Branch (118:9): [True: 86, False: 0]
+  |  Branch (118:9): [True: 89, False: 0]
   ------------------
-  119|     86|            rv = klog_open_mem(kl, ka->mlimit);
-  120|     86|            break;
+  119|     89|            rv = klog_open_mem(kl, ka->mlimit);
+  120|     89|            break;
   121|      0|        case KLOG_TYPE_FILE:
   ------------------
-  |  Branch (121:9): [True: 0, False: 86]
+  |  Branch (121:9): [True: 0, False: 89]
   ------------------
   122|      0|            rv = klog_open_file(kl, ka->fbasename, ka->fsplits, ka->flimit);
   123|      0|            break;
   124|      0|        #ifdef HAVE_SYSLOG
   125|      0|        case KLOG_TYPE_SYSLOG:
   ------------------
-  |  Branch (125:9): [True: 0, False: 86]
+  |  Branch (125:9): [True: 0, False: 89]
   ------------------
   126|      0|            rv = klog_open_syslog(kl, ka->sfacility, ka->soptions);
   127|      0|            break;
   128|      0|        #endif
   129|      0|        default:
   ------------------
-  |  Branch (129:9): [True: 0, False: 86]
+  |  Branch (129:9): [True: 0, False: 89]
   ------------------
   130|      0|            return ~0;
-  131|     86|    }
+  131|     89|    }
   132|       |
-  133|     86|    dbg_err_if (rv);
+  133|     89|    dbg_err_if (rv);
   ------------------
-  |  |  626|     86|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     89|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 86]
-  |  |  |  Branch (626:77): [Folded, False: 86]
+  |  |  |  Branch (626:50): [True: 0, False: 89]
+  |  |  |  Branch (626:77): [Folded, False: 89]
   |  |  ------------------
   ------------------
-  134|     86|    *pkl = kl;
+  134|     89|    *pkl = kl;
   135|       |    
-  136|     86|    return 0;
+  136|     89|    return 0;
   137|      0|err:
   138|      0|    klog_close(kl);
   139|      0|    return ~0;
-  140|     86|}
+  140|     89|}
 klog:
-  158|     19|{
-  159|     19|    va_list ap;
-  160|     19|    int rv = 0;
+  158|     24|{
+  159|     24|    va_list ap;
+  160|     24|    int rv = 0;
   161|       |
-  162|     19|    dbg_return_if (kl == NULL, ~0);
+  162|     24|    dbg_return_if (kl == NULL, ~0);
   ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
-  |  |  ------------------
-  ------------------
-  163|     19|    dbg_return_if (fmt == NULL, ~0);
-  ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
-  |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
-  164|     19|    dbg_return_if (!IS_KLOG_TYPE(kl->type), ~0);
+  163|     24|    dbg_return_if (fmt == NULL, ~0);
   ------------------
-  |  |  619|     38|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:51): [True: 19, False: 0]
-  |  |  |  Branch (619:51): [True: 19, False: 0]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
+  |  |  ------------------
+  ------------------
+  164|     24|    dbg_return_if (!IS_KLOG_TYPE(kl->type), ~0);
+  ------------------
+  |  |  619|     48|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  ------------------
+  |  |  |  Branch (619:51): [True: 24, False: 0]
+  |  |  |  Branch (619:51): [True: 24, False: 0]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
   165|       |
-  166|     19|    va_start(ap, fmt);
+  166|     24|    va_start(ap, fmt);
   167|       |    
   168|       |    /* get rid of spurious stuff */
-  169|     19|    dbg_goto_if (level < KLOG_DEBUG || level >= KLOG_LEVEL_UNKNOWN, end);
+  169|     24|    dbg_goto_if (level < KLOG_DEBUG || level >= KLOG_LEVEL_UNKNOWN, end);
   ------------------
-  |  |  633|     38|    #define dbg_goto_if(expr, gt)       do { if( (expr) ) goto gt; } while(0)
+  |  |  633|     48|    #define dbg_goto_if(expr, gt)       do { if( (expr) ) goto gt; } while(0)
   |  |  ------------------
-  |  |  |  Branch (633:51): [True: 0, False: 19]
-  |  |  |  Branch (633:51): [True: 0, False: 19]
-  |  |  |  Branch (633:76): [Folded, False: 19]
+  |  |  |  Branch (633:51): [True: 0, False: 24]
+  |  |  |  Branch (633:51): [True: 0, False: 24]
+  |  |  |  Branch (633:76): [Folded, False: 24]
   |  |  ------------------
   ------------------
   170|       |
   171|       |    /* early filtering of msgs with level lower than threshold */
-  172|     19|    if (level < kl->threshold)
+  172|     24|    if (level < kl->threshold)
   ------------------
-  |  Branch (172:9): [True: 0, False: 19]
+  |  Branch (172:9): [True: 0, False: 24]
   ------------------
   173|      0|        goto end;
   174|       |    
   175|       |    /* if the log function is set call it with the supplied args */
-  176|     19|    if (kl->cb_log)
+  176|     24|    if (kl->cb_log)
   ------------------
-  |  Branch (176:9): [True: 19, False: 0]
+  |  Branch (176:9): [True: 24, False: 0]
   ------------------
-  177|     19|        rv = kl->cb_log(kl, level, fmt, ap);
+  177|     24|        rv = kl->cb_log(kl, level, fmt, ap);
   178|       |
-  179|     19|end:
-  180|     19|    va_end(ap);
+  179|     24|end:
+  180|     24|    va_end(ap);
   181|       |
-  182|     19|    return rv;
-  183|     19|}
+  182|     24|    return rv;
+  183|     24|}
 klog_close:
-  193|     86|{
-  194|     86|    if (kl == NULL) 
+  193|     89|{
+  194|     89|    if (kl == NULL) 
   ------------------
-  |  Branch (194:9): [True: 0, False: 86]
+  |  Branch (194:9): [True: 0, False: 89]
   ------------------
   195|      0|        return;
-  196|     86|    if (!IS_KLOG_TYPE(kl->type)) 
+  196|     89|    if (!IS_KLOG_TYPE(kl->type)) 
   ------------------
-  |  |  111|     86|#define IS_KLOG_TYPE(t) (t >= KLOG_TYPE_MEM && t <= KLOG_TYPE_SYSLOG)
+  |  |  111|     89|#define IS_KLOG_TYPE(t) (t >= KLOG_TYPE_MEM && t <= KLOG_TYPE_SYSLOG)
   |  |  ------------------
-  |  |  |  Branch (111:26): [True: 86, False: 0]
-  |  |  |  Branch (111:48): [True: 86, False: 0]
+  |  |  |  Branch (111:26): [True: 89, False: 0]
+  |  |  |  Branch (111:48): [True: 89, False: 0]
   |  |  ------------------
   ------------------
   197|      0|        return;
   198|       |
   199|       |    /* call private close function */
-  200|     86|    if (kl->cb_close)
+  200|     89|    if (kl->cb_close)
   ------------------
-  |  Branch (200:9): [True: 86, False: 0]
+  |  Branch (200:9): [True: 89, False: 0]
   ------------------
-  201|     86|        kl->cb_close(kl);
+  201|     89|        kl->cb_close(kl);
   202|       |
-  203|     86|    U_FREE(kl);
+  203|     89|    U_FREE(kl);
   ------------------
-  |  |   47|     86|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|     89|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 86]
+  |  |  |  Branch (47:60): [Folded, False: 89]
   |  |  ------------------
   ------------------
   204|       |
-  205|     86|    return;
-  206|     86|}
+  205|     89|    return;
+  206|     89|}
 
 klog_open_mem:
-   30|     86|{
-   31|     86|    klog_mem_t *klm = NULL;
+   30|     89|{
+   31|     89|    klog_mem_t *klm = NULL;
    32|       |
-   33|     86|    dbg_return_if (kl == NULL, ~0);
+   33|     89|    dbg_return_if (kl == NULL, ~0);
   ------------------
-  |  |  619|     86|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     89|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 86]
-  |  |  |  Branch (619:79): [Folded, False: 86]
+  |  |  |  Branch (619:50): [True: 0, False: 89]
+  |  |  |  Branch (619:79): [Folded, False: 89]
   |  |  ------------------
   ------------------
    34|       |
    35|       |    /* create a new klog_mem_t object */
-   36|     86|    klm = u_zalloc(sizeof(klog_mem_t));
-   37|     86|    dbg_err_if (klm == NULL);
+   36|     89|    klm = u_zalloc(sizeof(klog_mem_t));
+   37|     89|    dbg_err_if (klm == NULL);
   ------------------
-  |  |  626|     86|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     89|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 86]
-  |  |  |  Branch (626:77): [Folded, False: 86]
+  |  |  |  Branch (626:50): [True: 0, False: 89]
+  |  |  |  Branch (626:77): [Folded, False: 89]
   |  |  ------------------
   ------------------
    38|       |    
    39|       |    /* initialise the klog_mem_t object to the supplied values */
-   40|     86|    klm->bound = ln_max ? ln_max : 1;   /* set at least a 1 msg window :) */
+   40|     89|    klm->bound = ln_max ? ln_max : 1;   /* set at least a 1 msg window :) */
   ------------------
-  |  Branch (40:18): [True: 86, False: 0]
+  |  Branch (40:18): [True: 89, False: 0]
   ------------------
-   41|     86|    klm->nmsgs = 0;
-   42|     86|    TAILQ_INIT(&klm->msgs);
+   41|     89|    klm->nmsgs = 0;
+   42|     89|    TAILQ_INIT(&klm->msgs);
   ------------------
-  |  |  135|     86|#define TAILQ_INIT(head) {                                                  \
-  |  |  136|     86|        (head)->tqh_first = NULL;                                           \
-  |  |  137|     86|        (head)->tqh_last = &(head)->tqh_first;                              \
-  |  |  138|     86|}
+  |  |  135|     89|#define TAILQ_INIT(head) {                                                  \
+  |  |  136|     89|        (head)->tqh_first = NULL;                                           \
+  |  |  137|     89|        (head)->tqh_last = &(head)->tqh_first;                              \
+  |  |  138|     89|}
   ------------------
    43|       |
    44|       |    /* set private methods */
-   45|     86|    kl->cb_log = klog_mem;
-   46|     86|    kl->cb_close = klog_close_mem;
-   47|     86|    kl->cb_getln = klog_getln_mem;
-   48|     86|    kl->cb_countln = klog_countln_mem;
-   49|     86|    kl->cb_clear = klog_clear_mem;
-   50|     86|    kl->cb_flush = NULL;
+   45|     89|    kl->cb_log = klog_mem;
+   46|     89|    kl->cb_close = klog_close_mem;
+   47|     89|    kl->cb_getln = klog_getln_mem;
+   48|     89|    kl->cb_countln = klog_countln_mem;
+   49|     89|    kl->cb_clear = klog_clear_mem;
+   50|     89|    kl->cb_flush = NULL;
    51|       |
    52|       |    /* stick the klog_mem_t object to its parent */
-   53|     86|    kl->u.m = klm, klm = NULL;
+   53|     89|    kl->u.m = klm, klm = NULL;
    54|       |
-   55|     86|    return 0;
+   55|     89|    return 0;
    56|      0|err:
    57|      0|    if (klm)
   ------------------
@@ -1201,69 +1201,69 @@ klog_open_mem:
   ------------------
    58|      0|        klog_free_mem(klm);
    59|      0|    return ~0;
-   60|     86|}
+   60|     89|}
 mem.c:klog_mem:
-   64|     19|{
-   65|     19|    klog_mem_t *klm;
-   66|     19|    char ln[KLOG_LN_SZ + 1];
-   67|     19|    klog_mem_msg_t *mmsg = NULL;
+   64|     24|{
+   65|     24|    klog_mem_t *klm;
+   66|     24|    char ln[KLOG_LN_SZ + 1];
+   67|     24|    klog_mem_msg_t *mmsg = NULL;
    68|       |
-   69|     19|    dbg_return_if (kl == NULL, ~0);
+   69|     24|    dbg_return_if (kl == NULL, ~0);
   ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
-  |  |  ------------------
-  ------------------
-   70|     19|    dbg_return_if (kl->type != KLOG_TYPE_MEM, ~0);
-  ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
-  |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
-   71|     19|    dbg_return_if (kl->u.m == NULL, ~0);
+   70|     24|    dbg_return_if (kl->type != KLOG_TYPE_MEM, ~0);
   ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
-   72|     19|    dbg_return_if (fmt == NULL, ~0);
+   71|     24|    dbg_return_if (kl->u.m == NULL, ~0);
   ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
+  |  |  ------------------
+  ------------------
+   72|     24|    dbg_return_if (fmt == NULL, ~0);
+  ------------------
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  ------------------
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
    73|       |
-   74|     19|    klm = kl->u.m;
+   74|     24|    klm = kl->u.m;
    75|       |
    76|       |    /* NOTE: could check overflow here */
-   77|     19|    vsnprintf(ln, sizeof ln, fmt, ap);
-   78|     19|    dbg_err_if (klog_mem_msg_new(ln, level, &mmsg));
+   77|     24|    vsnprintf(ln, sizeof ln, fmt, ap);
+   78|     24|    dbg_err_if (klog_mem_msg_new(ln, level, &mmsg));
   ------------------
-  |  |  626|     19|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     24|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 19]
-  |  |  |  Branch (626:77): [Folded, False: 19]
-  |  |  ------------------
-  ------------------
-   79|     19|    dbg_err_if (klog_mem_msg_push(klm, mmsg));
-  ------------------
-  |  |  626|     19|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
-  |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 19]
-  |  |  |  Branch (626:77): [Folded, False: 19]
+  |  |  |  Branch (626:50): [True: 0, False: 24]
+  |  |  |  Branch (626:77): [Folded, False: 24]
   |  |  ------------------
   ------------------
-   80|     19|    mmsg = NULL;
+   79|     24|    dbg_err_if (klog_mem_msg_push(klm, mmsg));
+  ------------------
+  |  |  626|     24|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  ------------------
+  |  |  |  Branch (626:50): [True: 0, False: 24]
+  |  |  |  Branch (626:77): [Folded, False: 24]
+  |  |  ------------------
+  ------------------
+   80|     24|    mmsg = NULL;
    81|       |
-   82|     19|    return 0;
+   82|     24|    return 0;
    83|      0|err:
    84|      0|    if (mmsg)
   ------------------
@@ -1271,55 +1271,55 @@ mem.c:klog_mem:
   ------------------
    85|      0|        klog_mem_msg_free(mmsg);
    86|      0|    return ~0;
-   87|     19|}
+   87|     24|}
 mem.c:klog_mem_msg_new:
-  189|     19|{
-  190|     19|    klog_mem_msg_t *mmsg = NULL;
+  189|     24|{
+  190|     24|    klog_mem_msg_t *mmsg = NULL;
   191|       |
-  192|     19|    dbg_return_if (s == NULL, ~0);
+  192|     24|    dbg_return_if (s == NULL, ~0);
   ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
-  193|     19|    dbg_return_if (pmmsg == NULL, ~0);
+  193|     24|    dbg_return_if (pmmsg == NULL, ~0);
   ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
   194|       |
-  195|     19|    mmsg = u_zalloc(sizeof(klog_mem_msg_t));
-  196|     19|    dbg_err_if (mmsg == NULL);
+  195|     24|    mmsg = u_zalloc(sizeof(klog_mem_msg_t));
+  196|     24|    dbg_err_if (mmsg == NULL);
   ------------------
-  |  |  626|     19|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     24|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 19]
-  |  |  |  Branch (626:77): [Folded, False: 19]
+  |  |  |  Branch (626:50): [True: 0, False: 24]
+  |  |  |  Branch (626:77): [Folded, False: 24]
   |  |  ------------------
   ------------------
   197|       |
   198|       |    /* s is at most KLOG_LN_SZ chars (see klog_mem). Not u_strndup(s,
   199|       |       KLOG_LN_SZ): LibU's returns NULL when s is shorter than that, so no
   200|       |       message was ever stored */
-  201|     19|    dbg_err_if ((mmsg->line = u_strdup(s)) == NULL);
+  201|     24|    dbg_err_if ((mmsg->line = u_strdup(s)) == NULL);
   ------------------
-  |  |  626|     19|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|     24|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 19]
-  |  |  |  Branch (626:77): [Folded, False: 19]
+  |  |  |  Branch (626:50): [True: 0, False: 24]
+  |  |  |  Branch (626:77): [Folded, False: 24]
   |  |  ------------------
   ------------------
-  202|     19|    mmsg->timestamp = time(NULL);
-  203|     19|    mmsg->level = level;
+  202|     24|    mmsg->timestamp = time(NULL);
+  203|     24|    mmsg->level = level;
   204|       |
-  205|     19|    *pmmsg = mmsg;
+  205|     24|    *pmmsg = mmsg;
   206|       |
-  207|     19|    return 0;
+  207|     24|    return 0;
   208|       |
   209|      0|err:
   210|      0|    if (mmsg)
@@ -1328,32 +1328,32 @@ mem.c:klog_mem_msg_new:
   ------------------
   211|      0|        klog_mem_msg_free(mmsg);
   212|      0|    return ~0;
-  213|     19|}
+  213|     24|}
 mem.c:klog_mem_msg_push:
-  216|     19|{
-  217|     19|    dbg_return_if (klm == NULL, ~0);
+  216|     24|{
+  217|     24|    dbg_return_if (klm == NULL, ~0);
   ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
-  218|     19|    dbg_return_if (mmsg == NULL, ~0);
+  218|     24|    dbg_return_if (mmsg == NULL, ~0);
   ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
   219|       |
   220|       |    /* push out first-in element on KLOG_MEM_FULL event */
-  221|     19|    if (KLOG_MEM_FULL(klm))
+  221|     24|    if (KLOG_MEM_FULL(klm))
   ------------------
-  |  |   74|     19|#define KLOG_MEM_FULL(klm)  ((klm)->nmsgs >= (klm)->bound)
+  |  |   74|     24|#define KLOG_MEM_FULL(klm)  ((klm)->nmsgs >= (klm)->bound)
   |  |  ------------------
-  |  |  |  Branch (74:29): [True: 0, False: 19]
+  |  |  |  Branch (74:29): [True: 0, False: 24]
   |  |  ------------------
   ------------------
   222|      0|    {
@@ -1387,122 +1387,122 @@ mem.c:klog_mem_msg_push:
   231|      0|        }
   232|      0|    }
   233|       |
-  234|     19|    TAILQ_INSERT_HEAD(&klm->msgs, mmsg, next);
+  234|     24|    TAILQ_INSERT_HEAD(&klm->msgs, mmsg, next);
   ------------------
-  |  |  142|     19|#define TAILQ_INSERT_HEAD(head, elm, field) {                               \
-  |  |  143|     19|        if (((elm)->field.tqe_next = (head)->tqh_first) != NULL)            \
+  |  |  142|     24|#define TAILQ_INSERT_HEAD(head, elm, field) {                               \
+  |  |  143|     24|        if (((elm)->field.tqe_next = (head)->tqh_first) != NULL)            \
   |  |  ------------------
-  |  |  |  Branch (143:13): [True: 9, False: 10]
+  |  |  |  Branch (143:13): [True: 12, False: 12]
   |  |  ------------------
-  |  |  144|     19|                (elm)->field.tqe_next->field.tqe_prev =                     \
-  |  |  145|      9|                    &(elm)->field.tqe_next;                                 \
-  |  |  146|     19|        else                                                                \
-  |  |  147|     19|                (head)->tqh_last = &(elm)->field.tqe_next;                  \
-  |  |  148|     19|        (head)->tqh_first = (elm);                                          \
-  |  |  149|     19|        (elm)->field.tqe_prev = &(head)->tqh_first;                         \
-  |  |  150|     19|}
+  |  |  144|     24|                (elm)->field.tqe_next->field.tqe_prev =                     \
+  |  |  145|     12|                    &(elm)->field.tqe_next;                                 \
+  |  |  146|     24|        else                                                                \
+  |  |  147|     24|                (head)->tqh_last = &(elm)->field.tqe_next;                  \
+  |  |  148|     24|        (head)->tqh_first = (elm);                                          \
+  |  |  149|     24|        (elm)->field.tqe_prev = &(head)->tqh_first;                         \
+  |  |  150|     24|}
   ------------------
-  235|     19|    klm->nmsgs++;
+  235|     24|    klm->nmsgs++;
   236|       |
-  237|     19|    return 0;
-  238|     19|}
+  237|     24|    return 0;
+  238|     24|}
 mem.c:klog_mem_msg_free:
-  241|     19|{
-  242|     19|    dbg_ifb (mmsg == NULL) return;
+  241|     24|{
+  242|     24|    dbg_ifb (mmsg == NULL) return;
   ------------------
-  |  |  616|     19|    #define dbg_ifb(expr)               if( (expr) )
+  |  |  616|     24|    #define dbg_ifb(expr)               if( (expr) )
   |  |  ------------------
-  |  |  |  Branch (616:45): [True: 0, False: 19]
+  |  |  |  Branch (616:45): [True: 0, False: 24]
   |  |  ------------------
   ------------------
   243|       |
-  244|     19|    U_FREE(mmsg->line);
+  244|     24|    U_FREE(mmsg->line);
   ------------------
-  |  |   47|     19|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|     24|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 19]
+  |  |  |  Branch (47:60): [Folded, False: 24]
   |  |  ------------------
   ------------------
-  245|     19|    U_FREE(mmsg);
+  245|     24|    U_FREE(mmsg);
   ------------------
-  |  |   47|     19|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|     24|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 19]
+  |  |  |  Branch (47:60): [Folded, False: 24]
   |  |  ------------------
   ------------------
   246|       |
-  247|     19|    return;
-  248|     19|}
+  247|     24|    return;
+  248|     24|}
 mem.c:klog_close_mem:
-  133|     86|{
-  134|     86|    if (kl == NULL || kl->type != KLOG_TYPE_MEM || kl->u.m == NULL)
+  133|     89|{
+  134|     89|    if (kl == NULL || kl->type != KLOG_TYPE_MEM || kl->u.m == NULL)
   ------------------
-  |  Branch (134:9): [True: 0, False: 86]
-  |  Branch (134:23): [True: 0, False: 86]
-  |  Branch (134:52): [True: 0, False: 86]
+  |  Branch (134:9): [True: 0, False: 89]
+  |  Branch (134:23): [True: 0, False: 89]
+  |  Branch (134:52): [True: 0, False: 89]
   ------------------
   135|      0|        return;
   136|       |
-  137|     86|    klog_free_mem(kl->u.m), kl->u.m = NULL;
+  137|     89|    klog_free_mem(kl->u.m), kl->u.m = NULL;
   138|       |
-  139|     86|    return;
-  140|     86|}
+  139|     89|    return;
+  140|     89|}
 mem.c:klog_free_mem:
-  143|     86|{
-  144|     86|    if (klm == NULL)
+  143|     89|{
+  144|     89|    if (klm == NULL)
   ------------------
-  |  Branch (144:9): [True: 0, False: 86]
+  |  Branch (144:9): [True: 0, False: 89]
   ------------------
   145|      0|        return;
-  146|     86|    klog_mem_msgs_free(klm);
+  146|     89|    klog_mem_msgs_free(klm);
   147|       |    U_FREE(klm);
   ------------------
-  |  |   47|     86|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|     89|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 86]
+  |  |  |  Branch (47:60): [Folded, False: 89]
   |  |  ------------------
   ------------------
-  148|     86|    return;
-  149|     86|}
+  148|     89|    return;
+  149|     89|}
 mem.c:klog_mem_msgs_free:
-  173|     86|{
-  174|     86|    klog_mem_msg_t *mmsg;
+  173|     89|{
+  174|     89|    klog_mem_msg_t *mmsg;
   175|       |
-  176|     86|    dbg_ifb (klm == NULL) return;
+  176|     89|    dbg_ifb (klm == NULL) return;
   ------------------
-  |  |  616|     86|    #define dbg_ifb(expr)               if( (expr) )
+  |  |  616|     89|    #define dbg_ifb(expr)               if( (expr) )
   |  |  ------------------
-  |  |  |  Branch (616:45): [True: 0, False: 86]
+  |  |  |  Branch (616:45): [True: 0, False: 89]
   |  |  ------------------
   ------------------
   177|       |    
-  178|    105|    while((mmsg = TAILQ_FIRST(&klm->msgs)) != NULL)
+  178|    113|    while((mmsg = TAILQ_FIRST(&klm->msgs)) != NULL)
   ------------------
-  |  |  311|    105|#define TAILQ_FIRST(head)   ((head)->tqh_first)
+  |  |  311|    113|#define TAILQ_FIRST(head)   ((head)->tqh_first)
   ------------------
-  |  Branch (178:11): [True: 19, False: 86]
+  |  Branch (178:11): [True: 24, False: 89]
   ------------------
-  179|     19|    {
-  180|     19|        TAILQ_REMOVE(&klm->msgs, mmsg, next);
+  179|     24|    {
+  180|     24|        TAILQ_REMOVE(&klm->msgs, mmsg, next);
   ------------------
-  |  |  184|     19|#define TAILQ_REMOVE(head, elm, field) {                                    \
-  |  |  185|     19|        if (((elm)->field.tqe_next) != NULL)                                \
+  |  |  184|     24|#define TAILQ_REMOVE(head, elm, field) {                                    \
+  |  |  185|     24|        if (((elm)->field.tqe_next) != NULL)                                \
   |  |  ------------------
-  |  |  |  Branch (185:13): [True: 9, False: 10]
+  |  |  |  Branch (185:13): [True: 12, False: 12]
   |  |  ------------------
-  |  |  186|     19|                (elm)->field.tqe_next->field.tqe_prev =                     \
-  |  |  187|      9|                    (elm)->field.tqe_prev;                                  \
-  |  |  188|     19|        else                                                                \
-  |  |  189|     19|                (head)->tqh_last = (elm)->field.tqe_prev;                   \
-  |  |  190|     19|        *(elm)->field.tqe_prev = (elm)->field.tqe_next;                     \
-  |  |  191|     19|}
+  |  |  186|     24|                (elm)->field.tqe_next->field.tqe_prev =                     \
+  |  |  187|     12|                    (elm)->field.tqe_prev;                                  \
+  |  |  188|     24|        else                                                                \
+  |  |  189|     24|                (head)->tqh_last = (elm)->field.tqe_prev;                   \
+  |  |  190|     24|        *(elm)->field.tqe_prev = (elm)->field.tqe_next;                     \
+  |  |  191|     24|}
   ------------------
-  181|     19|        klm->nmsgs--;
-  182|     19|        klog_mem_msg_free(mmsg);
-  183|     19|    }
+  181|     24|        klm->nmsgs--;
+  182|     24|        klog_mem_msg_free(mmsg);
+  183|     24|    }
   184|       |
-  185|     86|    return;
-  186|     86|}
+  185|     89|    return;
+  186|     89|}
 
 fuzz_ipc.c:kp_request_allowed:
   177|     68|{
@@ -1612,17 +1612,17 @@ fuzz_ipc.c:kp_tls_digest:
   169|     40|}
 
 timerm_run:
-  143|    918|{
-  144|    918|    talarm_t *al;
-  145|    918|    int64_t now;
+  143|    929|{
+  144|    929|    talarm_t *al;
+  145|    929|    int64_t now;
   146|       |
-  147|    918|    timerm_adopt();
+  147|    929|    timerm_adopt();
   148|       |
-  149|    918|    if(timer == NULL)
+  149|    929|    if(timer == NULL)
   ------------------
-  |  Branch (149:8): [True: 918, False: 0]
+  |  Branch (149:8): [True: 929, False: 0]
   ------------------
-  150|    918|        return -1;
+  150|    929|        return -1;
   151|       |
   152|      0|    for(now = timerm_now();; now = timerm_now())
   153|      0|    {
@@ -1664,66 +1664,66 @@ timerm_run:
   162|      0|    }
   163|      0|}
 timerm_deadline:
-  226|    916|{
-  227|    916|    return secs > 0 ? timerm_now() + (int64_t) secs * 1000 : 0;
+  226|    927|{
+  227|    927|    return secs > 0 ? timerm_now() + (int64_t) secs * 1000 : 0;
   ------------------
-  |  Branch (227:12): [True: 916, False: 0]
+  |  Branch (227:12): [True: 927, False: 0]
   ------------------
-  228|    916|}
+  228|    927|}
 timerm_wait_until:
-  245|    918|{
-  246|    918|    int64_t left;
-  247|    918|    int ms, rc;
+  245|    929|{
+  246|    929|    int64_t left;
+  247|    929|    int ms, rc;
   248|       |
-  249|    918|    dbg_return_if (pfd == NULL, ~0);
+  249|    929|    dbg_return_if (pfd == NULL, ~0);
   ------------------
-  |  |  619|    918|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    929|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 918]
-  |  |  |  Branch (619:79): [Folded, False: 918]
+  |  |  |  Branch (619:50): [True: 0, False: 929]
+  |  |  |  Branch (619:79): [Folded, False: 929]
   |  |  ------------------
   ------------------
   250|       |
-  251|    918|    for(;;)
-  252|    918|    {
-  253|    918|        ms = timerm_run();
+  251|    929|    for(;;)
+  252|    929|    {
+  253|    929|        ms = timerm_run();
   254|       |
-  255|    918|        nop_err_if(*pfd < 0);   /* closed by an alarm */
+  255|    929|        nop_err_if(*pfd < 0);   /* closed by an alarm */
   ------------------
-  |  |  382|    918|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|    929|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 918]
-  |  |  |  Branch (382:74): [Folded, False: 918]
+  |  |  |  Branch (382:48): [True: 0, False: 929]
+  |  |  |  Branch (382:74): [Folded, False: 929]
   |  |  ------------------
   ------------------
   256|       |
-  257|    918|        if(deadline)
+  257|    929|        if(deadline)
   ------------------
-  |  Branch (257:12): [True: 918, False: 0]
+  |  Branch (257:12): [True: 929, False: 0]
   ------------------
-  258|    918|        {
-  259|    918|            left = deadline - timerm_now();
-  260|    918|            if(left <= 0)
+  258|    929|        {
+  259|    929|            left = deadline - timerm_now();
+  260|    929|            if(left <= 0)
   ------------------
-  |  Branch (260:16): [True: 0, False: 918]
+  |  Branch (260:16): [True: 0, False: 929]
   ------------------
   261|      0|            {
   262|      0|                errno = ETIMEDOUT;
   263|      0|                return ~0;
   264|      0|            }
-  265|    918|            if(ms < 0 || ms > left)
+  265|    929|            if(ms < 0 || ms > left)
   ------------------
-  |  Branch (265:16): [True: 918, False: 0]
+  |  Branch (265:16): [True: 929, False: 0]
   |  Branch (265:26): [True: 0, False: 0]
   ------------------
-  266|    918|                ms = (int) U_MIN(left, INT32_MAX);
+  266|    929|                ms = (int) U_MIN(left, INT32_MAX);
   ------------------
-  |  |   50|    918|#define U_MIN(a, b) ((a) < (b) ? (a) : (b))
+  |  |   50|    929|#define U_MIN(a, b) ((a) < (b) ? (a) : (b))
   |  |  ------------------
-  |  |  |  Branch (50:22): [True: 918, False: 0]
+  |  |  |  Branch (50:22): [True: 929, False: 0]
   |  |  ------------------
   ------------------
-  267|    918|        }
+  267|    929|        }
   268|       |
   269|       |#ifdef OS_WIN
   270|       |        {
@@ -1746,60 +1746,60 @@ timerm_wait_until:
   287|       |                return 0;   /* not a socket: files are always ready */
   288|       |        }
   289|       |#else
-  290|    918|        {
-  291|    918|            struct pollfd p;
+  290|    929|        {
+  291|    929|            struct pollfd p;
   292|       |
-  293|    918|            p.fd = *pfd;
-  294|    918|            p.events = ((events & TIMERM_WAIT_READ) ? POLLIN : 0) |
+  293|    929|            p.fd = *pfd;
+  294|    929|            p.events = ((events & TIMERM_WAIT_READ) ? POLLIN : 0) |
   ------------------
-  |  Branch (294:25): [True: 918, False: 0]
+  |  Branch (294:25): [True: 929, False: 0]
   ------------------
-  295|    918|                ((events & TIMERM_WAIT_WRITE) ? POLLOUT : 0);
+  295|    929|                ((events & TIMERM_WAIT_WRITE) ? POLLOUT : 0);
   ------------------
-  |  Branch (295:18): [True: 0, False: 918]
+  |  Branch (295:18): [True: 0, False: 929]
   ------------------
-  296|    918|            p.revents = 0;
+  296|    929|            p.revents = 0;
   297|       |
-  298|    918|            rc = poll(&p, 1, ms);
-  299|    918|            if(rc < 0 && errno == EINTR)
+  298|    929|            rc = poll(&p, 1, ms);
+  299|    929|            if(rc < 0 && errno == EINTR)
   ------------------
-  |  Branch (299:16): [True: 0, False: 918]
+  |  Branch (299:16): [True: 0, False: 929]
   |  Branch (299:26): [True: 0, False: 0]
   ------------------
   300|      0|                continue;
-  301|    918|            dbg_err_sif(rc < 0);
+  301|    929|            dbg_err_sif(rc < 0);
   ------------------
-  |  |  627|    918|    #define dbg_err_sif(expr)           do { if( (expr) ) goto err; } while(0)
+  |  |  627|    929|    #define dbg_err_sif(expr)           do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (627:50): [True: 0, False: 918]
-  |  |  |  Branch (627:77): [Folded, False: 918]
+  |  |  |  Branch (627:50): [True: 0, False: 929]
+  |  |  |  Branch (627:77): [Folded, False: 929]
   |  |  ------------------
   ------------------
-  302|    918|        }
-  303|    918|#endif
+  302|    929|        }
+  303|    929|#endif
   304|       |        /* ready, or an error the read or write will report */
-  305|    918|        if(rc > 0)
+  305|    929|        if(rc > 0)
   ------------------
-  |  Branch (305:12): [True: 918, False: 0]
+  |  Branch (305:12): [True: 929, False: 0]
   ------------------
-  306|    918|            return 0;
-  307|    918|    }
+  306|    929|            return 0;
+  307|    929|    }
   308|       |
   309|      0|err:
   310|      0|    return ~0;
-  311|    918|}
+  311|    929|}
 timer.c:timerm_adopt:
-  117|    918|{
-  118|    918|    static pid_t list_pid = 0;
-  119|    918|    pid_t pid = timerm_getpid();
-  120|    918|    talarm_t *al, *next;
+  117|    929|{
+  118|    929|    static pid_t list_pid = 0;
+  119|    929|    pid_t pid = timerm_getpid();
+  120|    929|    talarm_t *al, *next;
   121|       |
-  122|    918|    if(timer == NULL || list_pid == pid)
+  122|    929|    if(timer == NULL || list_pid == pid)
   ------------------
-  |  Branch (122:8): [True: 918, False: 0]
+  |  Branch (122:8): [True: 929, False: 0]
   |  Branch (122:25): [True: 0, False: 0]
   ------------------
-  123|    918|        return;
+  123|    929|        return;
   124|      0|    list_pid = pid;
   125|       |
   126|      0|    for(al = TAILQ_FIRST(&timer->alist); al != NULL; al = next)
@@ -1834,30 +1834,30 @@ timer.c:timerm_adopt:
   131|      0|    }
   132|      0|}
 timer.c:timerm_now:
-   99|  1.83k|{
+   99|  1.85k|{
   100|       |#if defined(OS_WIN)
   101|       |    return (int64_t) GetTickCount64();
   102|       |#else
-  103|  1.83k|#if defined(CLOCK_MONOTONIC)
-  104|  1.83k|    struct timespec ts;
+  103|  1.85k|#if defined(CLOCK_MONOTONIC)
+  104|  1.85k|    struct timespec ts;
   105|       |
-  106|  1.83k|    if(clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+  106|  1.85k|    if(clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
   ------------------
-  |  Branch (106:8): [True: 1.83k, False: 0]
+  |  Branch (106:8): [True: 1.85k, False: 0]
   ------------------
-  107|  1.83k|        return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+  107|  1.85k|        return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
   108|      0|#endif
   109|      0|    return (int64_t) time(0) * 1000;
-  110|  1.83k|#endif
-  111|  1.83k|}
+  110|  1.85k|#endif
+  111|  1.85k|}
 timer.c:timerm_getpid:
-   76|    918|{
-   77|    918|#ifdef TIMERM_PID_CACHE
-   78|    918|    static int registered = 0;
+   76|    929|{
+   77|    929|#ifdef TIMERM_PID_CACHE
+   78|    929|    static int registered = 0;
    79|       |
-   80|    918|    if(timerm_pid == 0)
+   80|    929|    if(timerm_pid == 0)
   ------------------
-  |  Branch (80:8): [True: 1, False: 917]
+  |  Branch (80:8): [True: 1, False: 928]
   ------------------
    81|      1|    {
    82|      1|        if(!registered)
@@ -1875,58 +1875,58 @@ timer.c:timerm_getpid:
    88|      1|        timerm_pid = getpid();
    89|      1|    }
    90|       |
-   91|    918|    return timerm_pid;
+   91|    929|    return timerm_pid;
    92|       |#else
    93|       |    return getpid();
    94|       |#endif
-   95|    918|}
+   95|    929|}
 
 u_strndup:
-  155|     19|{
-  156|     19|    char *cp;
+  155|     24|{
+  156|     24|    char *cp;
   157|       |
   158|       |    /* check bounds */
-  159|     19|    dbg_return_if (len > strlen(s), NULL);
+  159|     24|    dbg_return_if (len > strlen(s), NULL);
   ------------------
-  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  ------------------
   ------------------
   160|       |
   161|       |    /* make room for the substring + \0 */
-  162|     19|    dbg_return_sif ((cp = u_malloc(len + 1)) == NULL, NULL);
+  162|     24|    dbg_return_sif ((cp = u_malloc(len + 1)) == NULL, NULL);
   ------------------
-  |  |  620|     19|    #define dbg_return_sif(expr, err)   dbg_return_if(expr, err)
+  |  |  620|     24|    #define dbg_return_sif(expr, err)   dbg_return_if(expr, err)
   |  |  ------------------
-  |  |  |  |  619|     19|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  |  |  619|     24|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  |  |  ------------------
-  |  |  |  |  |  Branch (619:50): [True: 0, False: 19]
-  |  |  |  |  |  Branch (619:79): [Folded, False: 19]
+  |  |  |  |  |  Branch (619:50): [True: 0, False: 24]
+  |  |  |  |  |  Branch (619:79): [Folded, False: 24]
   |  |  |  |  ------------------
   |  |  ------------------
   ------------------
   163|       |
-  164|     19|    memcpy(cp, s, len);
-  165|     19|    cp[len] = '\0';
+  164|     24|    memcpy(cp, s, len);
+  165|     24|    cp[len] = '\0';
   166|       |
-  167|     19|    return cp;
-  168|     19|}
+  167|     24|    return cp;
+  168|     24|}
 u_strdup:
-  184|     19|{
-  185|     19|    return u_strndup(s, strlen(s));
-  186|     19|}
+  184|     24|{
+  185|     24|    return u_strndup(s, strlen(s));
+  186|     24|}
 u_strlcpy:
-  204|     86|{
-  205|     86|    return (strlcpy(dst, src, size) >= size ? ~0 : 0);
+  204|     89|{
+  205|     89|    return (strlcpy(dst, src, size) >= size ? ~0 : 0);
   ------------------
-  |  Branch (205:13): [True: 0, False: 86]
+  |  Branch (205:13): [True: 0, False: 89]
   ------------------
-  206|     86|}
+  206|     89|}
 u_use_unused_args:
-  481|  2.47k|{
-  482|  2.47k|    dummy = 0;
-  483|  2.47k|    return;
-  484|  2.47k|}
+  481|  2.66k|{
+  482|  2.66k|    dummy = 0;
+  483|  2.66k|    return;
+  484|  2.66k|}
 
