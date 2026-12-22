@@ -1,349 +1,349 @@
 fuzz_json.c:fuzz_string:
-   30|    769|{
-   31|    769|    char *s = malloc(size + 1);
+   30|    771|{
+   31|    771|    char *s = malloc(size + 1);
    32|       |
-   33|    769|    if(s == NULL)
+   33|    771|    if(s == NULL)
   ------------------
-  |  Branch (33:8): [True: 0, False: 769]
+  |  Branch (33:8): [True: 0, False: 771]
   ------------------
    34|      0|        abort();
-   35|    769|    memcpy(s, data, size);
-   36|    769|    s[size] = '\0';
-   37|    769|    return s;
-   38|    769|}
+   35|    771|    memcpy(s, data, size);
+   36|    771|    s[size] = '\0';
+   37|    771|    return s;
+   38|    771|}
 
 LLVMFuzzerTestOneInput:
-   40|    769|{
-   41|    769|    json_t *a = NULL, *b = NULL;
-   42|    769|    size_t cap = 8 * size + 64, n1, n2;
-   43|    769|    char *input, *first, *second;
+   40|    771|{
+   41|    771|    json_t *a = NULL, *b = NULL;
+   42|    771|    size_t cap = 8 * size + 64, n1, n2;
+   43|    771|    char *input, *first, *second;
    44|       |
-   45|    769|    if (size > FUZZ_MAX)
+   45|    771|    if (size > FUZZ_MAX)
   ------------------
-  |  Branch (45:9): [True: 0, False: 769]
+  |  Branch (45:9): [True: 0, False: 771]
   ------------------
    46|      0|        return 0;
-   47|    769|    input = fuzz_string(data, size);
-   48|    769|    if (json_parse(input, size, &a, NULL, 0))
+   47|    771|    input = fuzz_string(data, size);
+   48|    771|    if (json_parse(input, size, &a, NULL, 0))
   ------------------
-  |  Branch (48:9): [True: 502, False: 267]
+  |  Branch (48:9): [True: 505, False: 266]
   ------------------
-   49|    502|    {
-   50|    502|        free(input);
-   51|    502|        return 0;
-   52|    502|    }
-   53|    267|    first = malloc(cap);
-   54|    267|    second = malloc(cap);
-   55|    267|    if (!first || !second)
+   49|    505|    {
+   50|    505|        free(input);
+   51|    505|        return 0;
+   52|    505|    }
+   53|    266|    first = malloc(cap);
+   54|    266|    second = malloc(cap);
+   55|    266|    if (!first || !second)
   ------------------
-  |  Branch (55:9): [True: 0, False: 267]
-  |  Branch (55:19): [True: 0, False: 267]
+  |  Branch (55:9): [True: 0, False: 266]
+  |  Branch (55:19): [True: 0, False: 266]
   ------------------
    56|      0|        abort();
-   57|    267|    n1 = fuzz_json_write(a, first, cap);
-   58|    267|    if (n1 == 0 || json_parse(first, n1, &b, NULL, 0))
+   57|    266|    n1 = fuzz_json_write(a, first, cap);
+   58|    266|    if (n1 == 0 || json_parse(first, n1, &b, NULL, 0))
   ------------------
-  |  Branch (58:9): [True: 0, False: 267]
-  |  Branch (58:20): [True: 0, False: 267]
+  |  Branch (58:9): [True: 0, False: 266]
+  |  Branch (58:20): [True: 0, False: 266]
   ------------------
    59|      0|        abort();    /* the writer's output must be valid JSON */
-   60|    267|    n2 = fuzz_json_write(b, second, cap);
-   61|    267|    if (n1 != n2 || memcmp(first, second, n1))
+   60|    266|    n2 = fuzz_json_write(b, second, cap);
+   61|    266|    if (n1 != n2 || memcmp(first, second, n1))
   ------------------
-  |  Branch (61:9): [True: 0, False: 267]
-  |  Branch (61:21): [True: 0, False: 267]
+  |  Branch (61:9): [True: 0, False: 266]
+  |  Branch (61:21): [True: 0, False: 266]
   ------------------
    62|      0|        abort();
-   63|    267|    json_free(a);
-   64|    267|    json_free(b);
-   65|    267|    free(first);
-   66|    267|    free(second);
-   67|    267|    free(input);
-   68|    267|    return 0;
-   69|    267|}
+   63|    266|    json_free(a);
+   64|    266|    json_free(b);
+   65|    266|    free(first);
+   66|    266|    free(second);
+   67|    266|    free(input);
+   68|    266|    return 0;
+   69|    266|}
 fuzz_json.c:fuzz_json_write:
-   18|    534|{
-   19|    534|    json_writer_t *w = NULL;
-   20|    534|    io_t *io = NULL;
-   21|    534|    size_t n = 0;
+   18|    532|{
+   19|    532|    json_writer_t *w = NULL;
+   20|    532|    io_t *io = NULL;
+   21|    532|    size_t n = 0;
    22|       |
-   23|    534|    memset(buf, 0, size);
-   24|    534|    if (io_mem_create(buf, size - 1, 0, &io) == 0 &&
+   23|    532|    memset(buf, 0, size);
+   24|    532|    if (io_mem_create(buf, size - 1, 0, &io) == 0 &&
   ------------------
-  |  Branch (24:9): [True: 534, False: 0]
+  |  Branch (24:9): [True: 532, False: 0]
   ------------------
-   25|    534|            json_writer_create(io, &w) == 0 && json_value(w, j) == 0 &&
+   25|    532|            json_writer_create(io, &w) == 0 && json_value(w, j) == 0 &&
   ------------------
-  |  Branch (25:13): [True: 534, False: 0]
-  |  Branch (25:48): [True: 534, False: 0]
+  |  Branch (25:13): [True: 532, False: 0]
+  |  Branch (25:48): [True: 532, False: 0]
   ------------------
-   26|    534|            json_writer_free(w) == 0)
+   26|    532|            json_writer_free(w) == 0)
   ------------------
-  |  Branch (26:13): [True: 534, False: 0]
+  |  Branch (26:13): [True: 532, False: 0]
   ------------------
-   27|    534|    {
-   28|    534|        w = NULL;
-   29|    534|        io_flush(io);
-   30|    534|        n = strlen(buf);    /* the writer escapes NUL: no NUL in its output */
-   31|    534|    }
-   32|    534|    if (w)
+   27|    532|    {
+   28|    532|        w = NULL;
+   29|    532|        io_flush(io);
+   30|    532|        n = strlen(buf);    /* the writer escapes NUL: no NUL in its output */
+   31|    532|    }
+   32|    532|    if (w)
   ------------------
-  |  Branch (32:9): [True: 0, False: 534]
+  |  Branch (32:9): [True: 0, False: 532]
   ------------------
    33|      0|        json_writer_free(w);
-   34|    534|    if (io)
+   34|    532|    if (io)
   ------------------
-  |  Branch (34:9): [True: 534, False: 0]
+  |  Branch (34:9): [True: 532, False: 0]
   ------------------
-   35|    534|        io_free(io);
-   36|    534|    return n;
-   37|    534|}
+   35|    532|        io_free(io);
+   36|    532|    return n;
+   37|    532|}
 
 u_malloc:
-   62|  11.9k|{
-   63|  11.9k|    return u_memory_fns.f_malloc(sz);
-   64|  11.9k|}
+   62|  12.4k|{
+   63|  12.4k|    return u_memory_fns.f_malloc(sz);
+   64|  12.4k|}
 u_zalloc:
-   74|  19.9k|{
-   75|  19.9k|    return u_memory_fns.f_calloc(1, sz);
-   76|  19.9k|}
+   74|  20.3k|{
+   75|  20.3k|    return u_memory_fns.f_calloc(1, sz);
+   76|  20.3k|}
 u_realloc:
-   80|  9.05k|{
-   81|  9.05k|    return u_memory_fns.f_realloc(ptr, sz);
-   82|  9.05k|}
+   80|  9.32k|{
+   81|  9.32k|    return u_memory_fns.f_realloc(ptr, sz);
+   82|  9.32k|}
 u_free:
-   86|   107k|{
-   87|   107k|    if (ptr)
+   86|   110k|{
+   87|   110k|    if (ptr)
   ------------------
-  |  Branch (87:9): [True: 37.2k, False: 70.5k]
+  |  Branch (87:9): [True: 38.2k, False: 72.3k]
   ------------------
-   88|  37.2k|        u_memory_fns.f_free(ptr);
-   89|   107k|}
+   88|  38.2k|        u_memory_fns.f_free(ptr);
+   89|   110k|}
 
 io_close:
-  443|    534|{
-  444|    534|    dbg_err_if (io == NULL);
+  443|    532|{
+  444|    532|    dbg_err_if (io == NULL);
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
   445|       |
-  446|    534|    if(io->close)
+  446|    532|    if(io->close)
   ------------------
-  |  Branch (446:8): [True: 534, False: 0]
+  |  Branch (446:8): [True: 532, False: 0]
   ------------------
-  447|    534|        dbg_err_if(io->close(io));
+  447|    532|        dbg_err_if(io->close(io));
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
   448|       |
-  449|    534|    return 0;
+  449|    532|    return 0;
   450|      0|err:
   451|      0|    return ~0;
-  452|    534|}
+  452|    532|}
 io_free:
-  470|    534|{
-  471|    534|    dbg_err_if (io == NULL);
+  470|    532|{
+  471|    532|    dbg_err_if (io == NULL);
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
-  472|    534|    dbg_err_if (io->refcnt == 0);
+  472|    532|    dbg_err_if (io->refcnt == 0);
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
   473|       |
   474|       |    /* skip if this io_t has been dup'd and there are still one or more 
   475|       |       references in use */
-  476|    534|    if(--io->refcnt)
+  476|    532|    if(--io->refcnt)
   ------------------
-  |  Branch (476:8): [True: 0, False: 534]
+  |  Branch (476:8): [True: 0, False: 532]
   ------------------
   477|      0|        return 0;
   478|       |
   479|       |    /* flush, remove and free all codecs */
-  480|    534|    dbg_if(io_codecs_remove(io));
+  480|    532|    dbg_if(io_codecs_remove(io));
   ------------------
-  |  |  615|    534|    #define dbg_if(expr)                do { if( (expr) ) { ; } } while(0)
+  |  |  615|    532|    #define dbg_if(expr)                do { if( (expr) ) { ; } } while(0)
   |  |  ------------------
-  |  |  |  Branch (615:50): [True: 0, False: 534]
-  |  |  |  Branch (615:73): [Folded, False: 534]
+  |  |  |  Branch (615:50): [True: 0, False: 532]
+  |  |  |  Branch (615:73): [Folded, False: 532]
   |  |  ------------------
   ------------------
   481|       |
-  482|    534|    dbg_if(io_flush(io));
+  482|    532|    dbg_if(io_flush(io));
   ------------------
-  |  |  615|    534|    #define dbg_if(expr)                do { if( (expr) ) { ; } } while(0)
+  |  |  615|    532|    #define dbg_if(expr)                do { if( (expr) ) { ; } } while(0)
   |  |  ------------------
-  |  |  |  Branch (615:50): [True: 0, False: 534]
-  |  |  |  Branch (615:73): [Folded, False: 534]
+  |  |  |  Branch (615:50): [True: 0, False: 532]
+  |  |  |  Branch (615:73): [Folded, False: 532]
   |  |  ------------------
   ------------------
   483|       |
   484|       |    /* flush and close the stream (but don't free it) */
-  485|    534|    dbg_if(io_close(io));
+  485|    532|    dbg_if(io_close(io));
   ------------------
-  |  |  615|    534|    #define dbg_if(expr)                do { if( (expr) ) { ; } } while(0)
+  |  |  615|    532|    #define dbg_if(expr)                do { if( (expr) ) { ; } } while(0)
   |  |  ------------------
-  |  |  |  Branch (615:50): [True: 0, False: 534]
-  |  |  |  Branch (615:73): [Folded, False: 534]
+  |  |  |  Branch (615:50): [True: 0, False: 532]
+  |  |  |  Branch (615:73): [Folded, False: 532]
   |  |  ------------------
   ------------------
   486|       |
   487|       |    /* free per-type alloc'ed data */
-  488|    534|    if(io->free)
+  488|    532|    if(io->free)
   ------------------
-  |  Branch (488:8): [True: 534, False: 0]
+  |  Branch (488:8): [True: 532, False: 0]
   ------------------
-  489|    534|        dbg_if(io->free(io));
+  489|    532|        dbg_if(io->free(io));
   ------------------
-  |  |  615|    534|    #define dbg_if(expr)                do { if( (expr) ) { ; } } while(0)
+  |  |  615|    532|    #define dbg_if(expr)                do { if( (expr) ) { ; } } while(0)
   |  |  ------------------
-  |  |  |  Branch (615:50): [True: 0, False: 534]
-  |  |  |  Branch (615:73): [Folded, False: 534]
+  |  |  |  Branch (615:50): [True: 0, False: 532]
+  |  |  |  Branch (615:73): [Folded, False: 532]
   |  |  ------------------
   ------------------
   490|       |
-  491|    534|    U_FREE(io->rbuf);
+  491|    532|    U_FREE(io->rbuf);
   ------------------
-  |  |   47|    534|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|    532|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 534]
-  |  |  ------------------
-  ------------------
-  492|    534|    U_FREE(io->ubuf);
-  ------------------
-  |  |   47|    534|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
-  |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 534]
+  |  |  |  Branch (47:60): [Folded, False: 532]
   |  |  ------------------
   ------------------
-  493|    534|    U_FREE(io->wbuf);
+  492|    532|    U_FREE(io->ubuf);
   ------------------
-  |  |   47|    534|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|    532|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 534]
-  |  |  ------------------
-  ------------------
-  494|    534|    U_FREE(io->name);
-  ------------------
-  |  |   47|    534|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
-  |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 534]
+  |  |  |  Branch (47:60): [Folded, False: 532]
   |  |  ------------------
   ------------------
-  495|    534|    U_FREE(io);
+  493|    532|    U_FREE(io->wbuf);
   ------------------
-  |  |   47|    534|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|    532|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 534]
+  |  |  |  Branch (47:60): [Folded, False: 532]
+  |  |  ------------------
+  ------------------
+  494|    532|    U_FREE(io->name);
+  ------------------
+  |  |   47|    532|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |  ------------------
+  |  |  |  Branch (47:60): [Folded, False: 532]
+  |  |  ------------------
+  ------------------
+  495|    532|    U_FREE(io);
+  ------------------
+  |  |   47|    532|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |  ------------------
+  |  |  |  Branch (47:60): [Folded, False: 532]
   |  |  ------------------
   ------------------
   496|       |
-  497|    534|    return 0;
+  497|    532|    return 0;
   498|      0|err:
   499|      0|    return ~0;
-  500|    534|}
+  500|    532|}
 io_flush:
-  749|  1.08k|{
-  750|  1.08k|    ssize_t c;
-  751|  1.08k|    size_t off = 0;
+  749|  1.07k|{
+  750|  1.07k|    ssize_t c;
+  751|  1.07k|    size_t off = 0;
   752|       |
-  753|  1.08k|    dbg_err_if (io == NULL);
+  753|  1.07k|    dbg_err_if (io == NULL);
   ------------------
-  |  |  626|  1.08k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  1.07k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 1.08k]
-  |  |  |  Branch (626:77): [Folded, False: 1.08k]
+  |  |  |  Branch (626:50): [True: 0, False: 1.07k]
+  |  |  |  Branch (626:77): [Folded, False: 1.07k]
   |  |  ------------------
   ------------------
   754|       | 
-  755|  1.63k|    while(io->wcount)
+  755|  1.62k|    while(io->wcount)
   ------------------
-  |  Branch (755:11): [True: 548, False: 1.08k]
+  |  Branch (755:11): [True: 546, False: 1.07k]
   ------------------
-  756|    548|    {
-  757|    548|        c = io->write(io, io->wbuf + off, io->wcount);
-  758|    548|        dbg_err_if(c < 0);
+  756|    546|    {
+  757|    546|        c = io->write(io, io->wbuf + off, io->wcount);
+  758|    546|        dbg_err_if(c < 0);
   ------------------
-  |  |  626|    548|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    546|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 548]
-  |  |  |  Branch (626:77): [Folded, False: 548]
+  |  |  |  Branch (626:50): [True: 0, False: 546]
+  |  |  |  Branch (626:77): [Folded, False: 546]
   |  |  ------------------
   ------------------
-  759|    548|        if(c == 0)
+  759|    546|        if(c == 0)
   ------------------
-  |  Branch (759:12): [True: 0, False: 548]
+  |  Branch (759:12): [True: 0, False: 546]
   ------------------
   760|      0|            break;
   761|       |    
-  762|    548|        io->wcount -= c;
-  763|    548|        off += c;
-  764|    548|    }
+  762|    546|        io->wcount -= c;
+  763|    546|        off += c;
+  764|    546|    }
   765|       |
-  766|  1.08k|    return 0;
+  766|  1.07k|    return 0;
   767|      0|err:
   768|      0|    return -1;
-  769|  1.08k|}
+  769|  1.07k|}
 io_write:
-  815|  40.4k|{
-  816|  40.4k|    size_t sz = 0, rem = size;
-  817|  40.4k|    ssize_t c = 0;
+  815|  40.1k|{
+  816|  40.1k|    size_t sz = 0, rem = size;
+  817|  40.1k|    ssize_t c = 0;
   818|       |
-  819|  40.4k|    dbg_err_if (io == NULL);
+  819|  40.1k|    dbg_err_if (io == NULL);
   ------------------
-  |  |  626|  40.4k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  40.1k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 40.4k]
-  |  |  |  Branch (626:77): [Folded, False: 40.4k]
+  |  |  |  Branch (626:50): [True: 0, False: 40.1k]
+  |  |  |  Branch (626:77): [Folded, False: 40.1k]
   |  |  ------------------
   ------------------
-  820|  40.4k|    dbg_err_if (buf == NULL);
+  820|  40.1k|    dbg_err_if (buf == NULL);
   ------------------
-  |  |  626|  40.4k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  40.1k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 40.4k]
-  |  |  |  Branch (626:77): [Folded, False: 40.4k]
+  |  |  |  Branch (626:50): [True: 0, False: 40.1k]
+  |  |  |  Branch (626:77): [Folded, False: 40.1k]
   |  |  ------------------
   ------------------
   821|       |    
-  822|  40.4k|    if(io->wbuf == NULL)
+  822|  40.1k|    if(io->wbuf == NULL)
   ------------------
-  |  Branch (822:8): [True: 534, False: 39.9k]
+  |  Branch (822:8): [True: 532, False: 39.6k]
   ------------------
-  823|    534|        dbg_err_if(io_wbuf_alloc(io)); /* alloc the write buffer */
+  823|    532|        dbg_err_if(io_wbuf_alloc(io)); /* alloc the write buffer */
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
   824|       |
-  825|  80.9k|    while(rem)
+  825|  80.2k|    while(rem)
   ------------------
-  |  Branch (825:11): [True: 40.4k, False: 40.4k]
+  |  Branch (825:11): [True: 40.1k, False: 40.1k]
   ------------------
-  826|  40.4k|    {
+  826|  40.1k|    {
   827|       |        /* a large block the codec leaves unchanged: skip the copy */
-  828|  40.4k|        if(rem >= io->wbsz && (c = io_write_passthru(io, buf, rem)) != 0)
+  828|  40.1k|        if(rem >= io->wbsz && (c = io_write_passthru(io, buf, rem)) != 0)
   ------------------
-  |  Branch (828:12): [True: 0, False: 40.4k]
+  |  Branch (828:12): [True: 0, False: 40.1k]
   |  Branch (828:31): [True: 0, False: 0]
   ------------------
   829|      0|        {
@@ -360,11 +360,11 @@ io_write:
   833|      0|            continue;
   834|      0|        }
   835|       |
-  836|  40.4k|        if(IO_WBUF_FULL(io)) /* if there's no more free space */
+  836|  40.1k|        if(IO_WBUF_FULL(io)) /* if there's no more free space */
   ------------------
-  |  |   28|  40.4k|#define IO_WBUF_FULL(io) (io->wbsz == io->wcount)
+  |  |   28|  40.1k|#define IO_WBUF_FULL(io) (io->wbsz == io->wcount)
   |  |  ------------------
-  |  |  |  Branch (28:26): [True: 14, False: 40.4k]
+  |  |  |  Branch (28:26): [True: 14, False: 40.1k]
   |  |  ------------------
   ------------------
   837|     14|            dbg_err_if(io_flush(io));
@@ -376,64 +376,64 @@ io_write:
   |  |  ------------------
   ------------------
   838|       |
-  839|  40.4k|        sz = IO_WBUF_AVAIL(io);
+  839|  40.1k|        sz = IO_WBUF_AVAIL(io);
   ------------------
-  |  |   27|  40.4k|#define IO_WBUF_AVAIL(io) (io->wbsz - io->wcount)
+  |  |   27|  40.1k|#define IO_WBUF_AVAIL(io) (io->wbsz - io->wcount)
   ------------------
-  840|  40.4k|        c = io_transfer(io, io->wbuf + io->wcount, &sz, buf, rem);
-  841|  40.4k|        dbg_err_if(c < 0);
+  840|  40.1k|        c = io_transfer(io, io->wbuf + io->wcount, &sz, buf, rem);
+  841|  40.1k|        dbg_err_if(c < 0);
   ------------------
-  |  |  626|  40.4k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  40.1k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 40.4k]
-  |  |  |  Branch (626:77): [Folded, False: 40.4k]
+  |  |  |  Branch (626:50): [True: 0, False: 40.1k]
+  |  |  |  Branch (626:77): [Folded, False: 40.1k]
   |  |  ------------------
   ------------------
-  842|  40.4k|        dbg_err_if(c == 0 && sz == 0); /* some bytes MUST be read or written */
+  842|  40.1k|        dbg_err_if(c == 0 && sz == 0); /* some bytes MUST be read or written */
   ------------------
-  |  |  626|  40.4k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  40.1k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:51): [True: 0, False: 40.4k]
+  |  |  |  Branch (626:51): [True: 0, False: 40.1k]
   |  |  |  Branch (626:51): [True: 0, False: 0]
-  |  |  |  Branch (626:77): [Folded, False: 40.4k]
+  |  |  |  Branch (626:77): [Folded, False: 40.1k]
   |  |  ------------------
   ------------------
   843|       |
-  844|  40.4k|        io->wcount += sz;
-  845|  40.4k|        buf += c;
-  846|  40.4k|        rem -= c;
-  847|  40.4k|    }
+  844|  40.1k|        io->wcount += sz;
+  845|  40.1k|        buf += c;
+  846|  40.1k|        rem -= c;
+  847|  40.1k|    }
   848|       |
-  849|  40.4k|    return size;
+  849|  40.1k|    return size;
   850|      0|err:
   851|      0|    return -1;
-  852|  40.4k|}
+  852|  40.1k|}
 io_codecs_remove:
- 1046|    534|{
- 1047|    534|    codec_t *codec;
- 1048|    534|    int rc = 0;
+ 1046|    532|{
+ 1047|    532|    codec_t *codec;
+ 1048|    532|    int rc = 0;
  1049|       |
- 1050|    534|    dbg_return_if (io == NULL, ~0);
+ 1050|    532|    dbg_return_if (io == NULL, ~0);
   ------------------
-  |  |  619|    534|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    532|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 534]
-  |  |  |  Branch (619:79): [Folded, False: 534]
+  |  |  |  Branch (619:50): [True: 0, False: 532]
+  |  |  |  Branch (619:79): [Folded, False: 532]
   |  |  ------------------
   ------------------
  1051|       |
- 1052|    534|    if(!TAILQ_EMPTY(&io->codec_chain))
+ 1052|    532|    if(!TAILQ_EMPTY(&io->codec_chain))
   ------------------
-  |  |  334|    534|        (TAILQ_FIRST(head) == TAILQ_END(head))
+  |  |  334|    532|        (TAILQ_FIRST(head) == TAILQ_END(head))
   |  |  ------------------
-  |  |  |  |  311|    534|#define TAILQ_FIRST(head)   ((head)->tqh_first)
+  |  |  |  |  311|    532|#define TAILQ_FIRST(head)   ((head)->tqh_first)
   |  |  ------------------
   |  |                       (TAILQ_FIRST(head) == TAILQ_END(head))
   |  |  ------------------
-  |  |  |  |  315|    534|#define TAILQ_END(head)     NULL
+  |  |  |  |  315|    532|#define TAILQ_END(head)     NULL
   |  |  ------------------
   ------------------
-  |  Branch (1052:8): [True: 0, False: 534]
+  |  Branch (1052:8): [True: 0, False: 532]
   ------------------
  1053|      0|    {
  1054|      0|        if(io->wbuf)
@@ -474,48 +474,48 @@ io_codecs_remove:
  1062|      0|        }
  1063|      0|    }
  1064|       |
- 1065|    534|    return rc;
- 1066|    534|}
+ 1065|    532|    return rc;
+ 1066|    532|}
 io_prv_create:
- 1359|    534|{
- 1360|    534|    io_t *io = NULL;
+ 1359|    532|{
+ 1360|    532|    io_t *io = NULL;
  1361|       |
- 1362|    534|    dbg_err_if (pio == NULL);
+ 1362|    532|    dbg_err_if (pio == NULL);
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
  1363|       |
- 1364|    534|    io = u_zalloc(dev_sz);
- 1365|    534|    dbg_err_if(io == NULL);
+ 1364|    532|    io = u_zalloc(dev_sz);
+ 1365|    532|    dbg_err_if(io == NULL);
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
  1366|       |
- 1367|    534|    TAILQ_INIT(&io->codec_chain);
+ 1367|    532|    TAILQ_INIT(&io->codec_chain);
   ------------------
-  |  |  135|    534|#define TAILQ_INIT(head) {                                                  \
-  |  |  136|    534|        (head)->tqh_first = NULL;                                           \
-  |  |  137|    534|        (head)->tqh_last = &(head)->tqh_first;                              \
-  |  |  138|    534|}
+  |  |  135|    532|#define TAILQ_INIT(head) {                                                  \
+  |  |  136|    532|        (head)->tqh_first = NULL;                                           \
+  |  |  137|    532|        (head)->tqh_last = &(head)->tqh_first;                              \
+  |  |  138|    532|}
   ------------------
  1368|       |
  1369|       |    /* set refcnt to 1 */
- 1370|    534|    io->refcnt++;
+ 1370|    532|    io->refcnt++;
  1371|       |
  1372|       |    /* size of the io device struct (that's also a 'castable' io_t) */
- 1373|    534|    io->size = dev_sz;
+ 1373|    532|    io->size = dev_sz;
  1374|       |
- 1375|    534|    *pio = io;
+ 1375|    532|    *pio = io;
  1376|       |
- 1377|    534|    return 0;
+ 1377|    532|    return 0;
  1378|      0|err:
  1379|       |    U_FREE(io);
   ------------------
@@ -525,87 +525,87 @@ io_prv_create:
   |  |  ------------------
   ------------------
  1380|      0|    return -1;
- 1381|    534|}
+ 1381|    532|}
 io.c:io_wbuf_alloc:
-  228|    534|{
-  229|    534|    dbg_err_if (io == NULL);
+  228|    532|{
+  229|    532|    dbg_err_if (io == NULL);
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
   230|       |
   231|       |    /* set the buffer size (unless chosen with io_set_write_buffer_size) */
-  232|    534|    if(io->wbsz == 0)
+  232|    532|    if(io->wbsz == 0)
   ------------------
-  |  Branch (232:8): [True: 534, False: 0]
+  |  Branch (232:8): [True: 532, False: 0]
   ------------------
-  233|    534|        io->wbsz = IO_WR_BUFSZ;
+  233|    532|        io->wbsz = IO_WR_BUFSZ;
   234|       |
   235|       |    /* if a dup'd io_t already alloc'd a buffer then use it */
-  236|    534|    io->wbuf = (char*)u_malloc(io->wbsz);
-  237|    534|    dbg_err_if(io->wbuf == NULL);
+  236|    532|    io->wbuf = (char*)u_malloc(io->wbsz);
+  237|    532|    dbg_err_if(io->wbuf == NULL);
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
   238|       |
-  239|    534|    return 0;
+  239|    532|    return 0;
   240|      0|err:
   241|      0|    return ~0;
-  242|    534|}
+  242|    532|}
 io.c:io_transfer:
-  322|  40.4k|{
-  323|  40.4k|    dbg_err_if (io == NULL);
+  322|  40.1k|{
+  323|  40.1k|    dbg_err_if (io == NULL);
   ------------------
-  |  |  626|  40.4k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  40.1k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 40.4k]
-  |  |  |  Branch (626:77): [Folded, False: 40.4k]
-  |  |  ------------------
-  ------------------
-  324|  40.4k|    dbg_err_if (src == NULL);
-  ------------------
-  |  |  626|  40.4k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
-  |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 40.4k]
-  |  |  |  Branch (626:77): [Folded, False: 40.4k]
+  |  |  |  Branch (626:50): [True: 0, False: 40.1k]
+  |  |  |  Branch (626:77): [Folded, False: 40.1k]
   |  |  ------------------
   ------------------
-  325|  40.4k|    dbg_err_if (dst == NULL);
+  324|  40.1k|    dbg_err_if (src == NULL);
   ------------------
-  |  |  626|  40.4k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  40.1k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 40.4k]
-  |  |  |  Branch (626:77): [Folded, False: 40.4k]
+  |  |  |  Branch (626:50): [True: 0, False: 40.1k]
+  |  |  |  Branch (626:77): [Folded, False: 40.1k]
   |  |  ------------------
   ------------------
-  326|  40.4k|    dbg_err_if (dcount == NULL);
+  325|  40.1k|    dbg_err_if (dst == NULL);
   ------------------
-  |  |  626|  40.4k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  40.1k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 40.4k]
-  |  |  |  Branch (626:77): [Folded, False: 40.4k]
+  |  |  |  Branch (626:50): [True: 0, False: 40.1k]
+  |  |  |  Branch (626:77): [Folded, False: 40.1k]
+  |  |  ------------------
+  ------------------
+  326|  40.1k|    dbg_err_if (dcount == NULL);
+  ------------------
+  |  |  626|  40.1k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  ------------------
+  |  |  |  Branch (626:50): [True: 0, False: 40.1k]
+  |  |  |  Branch (626:77): [Folded, False: 40.1k]
   |  |  ------------------
   ------------------
   327|       |
-  328|  40.4k|    if(!TAILQ_EMPTY(&io->codec_chain))
+  328|  40.1k|    if(!TAILQ_EMPTY(&io->codec_chain))
   ------------------
-  |  |  334|  40.4k|        (TAILQ_FIRST(head) == TAILQ_END(head))
+  |  |  334|  40.1k|        (TAILQ_FIRST(head) == TAILQ_END(head))
   |  |  ------------------
-  |  |  |  |  311|  40.4k|#define TAILQ_FIRST(head)   ((head)->tqh_first)
+  |  |  |  |  311|  40.1k|#define TAILQ_FIRST(head)   ((head)->tqh_first)
   |  |  ------------------
   |  |                       (TAILQ_FIRST(head) == TAILQ_END(head))
   |  |  ------------------
-  |  |  |  |  315|  40.4k|#define TAILQ_END(head)     NULL
+  |  |  |  |  315|  40.1k|#define TAILQ_END(head)     NULL
   |  |  ------------------
   ------------------
-  |  Branch (328:8): [True: 0, False: 40.4k]
+  |  Branch (328:8): [True: 0, False: 40.1k]
   ------------------
   329|      0|    {
   330|      0|        return io_transform(io, TAILQ_FIRST(&io->codec_chain), 
@@ -613,70 +613,70 @@ io.c:io_transfer:
   |  |  311|      0|#define TAILQ_FIRST(head)   ((head)->tqh_first)
   ------------------
   331|      0|            dst, dcount, src, sz); 
-  332|  40.4k|    } else {
-  333|  40.4k|        ssize_t wr = U_MIN(sz, *dcount); 
+  332|  40.1k|    } else {
+  333|  40.1k|        ssize_t wr = U_MIN(sz, *dcount); 
   ------------------
-  |  |   50|  40.4k|#define U_MIN(a, b) ((a) < (b) ? (a) : (b))
+  |  |   50|  40.1k|#define U_MIN(a, b) ((a) < (b) ? (a) : (b))
   |  |  ------------------
-  |  |  |  Branch (50:22): [True: 40.4k, False: 14]
+  |  |  |  Branch (50:22): [True: 40.1k, False: 14]
   |  |  ------------------
   ------------------
-  334|  40.4k|        memcpy(dst, src, wr);
-  335|  40.4k|        *dcount = wr;
-  336|  40.4k|        return wr;
-  337|  40.4k|    }
+  334|  40.1k|        memcpy(dst, src, wr);
+  335|  40.1k|        *dcount = wr;
+  336|  40.1k|        return wr;
+  337|  40.1k|    }
   338|      0|err:
   339|      0|    return -1;
-  340|  40.4k|}
+  340|  40.1k|}
 
 io_mem_create:
-  142|    534|{
-  143|    534|    io_mem_t *im = NULL;
-  144|    534|    io_t *io = NULL;
+  142|    532|{
+  143|    532|    io_mem_t *im = NULL;
+  144|    532|    io_t *io = NULL;
   145|       |
-  146|    534|    dbg_err_if (buf == NULL);
+  146|    532|    dbg_err_if (buf == NULL);
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
-  147|    534|    dbg_err_if (pio == NULL);
+  147|    532|    dbg_err_if (pio == NULL);
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
   148|       |
-  149|    534|    dbg_err_if(io_create(io_mem_t, &io));   /* not (io_t**)&im: aliasing */
+  149|    532|    dbg_err_if(io_create(io_mem_t, &io));   /* not (io_t**)&im: aliasing */
   ------------------
-  |  |  626|    534|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|    532|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 534]
-  |  |  |  Branch (626:77): [Folded, False: 534]
+  |  |  |  Branch (626:50): [True: 0, False: 532]
+  |  |  |  Branch (626:77): [Folded, False: 532]
   |  |  ------------------
   ------------------
-  150|    534|    im = (io_mem_t *) io;
+  150|    532|    im = (io_mem_t *) io;
   151|       |
-  152|    534|    im->io.type = IO_TYPE_MEM;
+  152|    532|    im->io.type = IO_TYPE_MEM;
   153|       |
-  154|    534|    im->buf = buf;
-  155|    534|    im->size = size;
-  156|    534|    im->flags = flags;
-  157|    534|    im->off = 0;
-  158|    534|    im->io.read = io_mem_read;
-  159|    534|    im->io.write = io_mem_write;
-  160|    534|    im->io.seek = io_mem_seek;
-  161|    534|    im->io.tell = io_mem_tell;
-  162|    534|    im->io.close = io_mem_close; 
-  163|    534|    im->io.free = io_mem_free; 
+  154|    532|    im->buf = buf;
+  155|    532|    im->size = size;
+  156|    532|    im->flags = flags;
+  157|    532|    im->off = 0;
+  158|    532|    im->io.read = io_mem_read;
+  159|    532|    im->io.write = io_mem_write;
+  160|    532|    im->io.seek = io_mem_seek;
+  161|    532|    im->io.tell = io_mem_tell;
+  162|    532|    im->io.close = io_mem_close; 
+  163|    532|    im->io.free = io_mem_free; 
   164|       |
-  165|    534|    *pio = (io_t*)im;
+  165|    532|    *pio = (io_t*)im;
   166|       |
-  167|    534|    return 0;
+  167|    532|    return 0;
   168|      0|err:
   169|      0|    if(im)
   ------------------
@@ -684,73 +684,73 @@ io_mem_create:
   ------------------
   170|      0|        io_free((io_t *)im);
   171|      0|    return ~0;
-  172|    534|}
+  172|    532|}
 iomem.c:io_mem_write:
-   76|    548|{
-   77|    548|    io_mem_t *im = (io_mem_t *) io_;
-   78|    548|    char *ptr;
-   79|    548|    size_t sz;
+   76|    546|{
+   77|    546|    io_mem_t *im = (io_mem_t *) io_;
+   78|    546|    char *ptr;
+   79|    546|    size_t sz;
    80|       |
-   81|    548|    dbg_return_if (im == NULL, -1);
+   81|    546|    dbg_return_if (im == NULL, -1);
   ------------------
-  |  |  619|    548|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    546|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 548]
-  |  |  |  Branch (619:79): [Folded, False: 548]
+  |  |  |  Branch (619:50): [True: 0, False: 546]
+  |  |  |  Branch (619:79): [Folded, False: 546]
   |  |  ------------------
   ------------------
-   82|    548|    dbg_return_if (buf == NULL, -1);
+   82|    546|    dbg_return_if (buf == NULL, -1);
   ------------------
-  |  |  619|    548|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    546|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 548]
-  |  |  |  Branch (619:79): [Folded, False: 548]
+  |  |  |  Branch (619:50): [True: 0, False: 546]
+  |  |  |  Branch (619:79): [Folded, False: 546]
   |  |  ------------------
   ------------------
    83|       |
-   84|    548|    sz = U_MIN(size, im->size - im->off);
+   84|    546|    sz = U_MIN(size, im->size - im->off);
   ------------------
-  |  |   50|    548|#define U_MIN(a, b) ((a) < (b) ? (a) : (b))
+  |  |   50|    546|#define U_MIN(a, b) ((a) < (b) ? (a) : (b))
   |  |  ------------------
-  |  |  |  Branch (50:22): [True: 548, False: 0]
+  |  |  |  Branch (50:22): [True: 546, False: 0]
   |  |  ------------------
   ------------------
-   85|    548|    if(sz)
+   85|    546|    if(sz)
   ------------------
-  |  Branch (85:8): [True: 548, False: 0]
+  |  Branch (85:8): [True: 546, False: 0]
   ------------------
-   86|    548|    {
-   87|    548|        ptr = im->buf + im->off; 
-   88|    548|        memcpy(ptr, buf, sz);
-   89|    548|        im->off += sz;
-   90|    548|    }
+   86|    546|    {
+   87|    546|        ptr = im->buf + im->off; 
+   88|    546|        memcpy(ptr, buf, sz);
+   89|    546|        im->off += sz;
+   90|    546|    }
    91|       |
-   92|    548|    return sz;
-   93|    548|}
+   92|    546|    return sz;
+   93|    546|}
 iomem.c:io_mem_close:
-   96|    534|{
-   97|    534|    io_mem_t *im = (io_mem_t *) io_;
+   96|    532|{
+   97|    532|    io_mem_t *im = (io_mem_t *) io_;
    98|       |    u_unused_args(im);
   ------------------
-  |  |   54|    534|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
+  |  |   54|    532|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
   ------------------
-   99|    534|    return 0;
-  100|    534|}
+   99|    532|    return 0;
+  100|    532|}
 iomem.c:io_mem_free:
-  103|    534|{
-  104|    534|    io_mem_t *im = (io_mem_t *) io_;
-  105|    534|    dbg_return_if (im == NULL, ~0);
+  103|    532|{
+  104|    532|    io_mem_t *im = (io_mem_t *) io_;
+  105|    532|    dbg_return_if (im == NULL, ~0);
   ------------------
-  |  |  619|    534|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    532|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 534]
-  |  |  |  Branch (619:79): [Folded, False: 534]
+  |  |  |  Branch (619:50): [True: 0, False: 532]
+  |  |  |  Branch (619:79): [Folded, False: 532]
   |  |  ------------------
   ------------------
   106|       |
-  107|    534|    if(im->flags & IO_MEM_FREE_BUF)
+  107|    532|    if(im->flags & IO_MEM_FREE_BUF)
   ------------------
-  |  Branch (107:8): [True: 0, False: 534]
+  |  Branch (107:8): [True: 0, False: 532]
   ------------------
   108|      0|    {
   109|      0|        U_FREE(im->buf);
@@ -764,8 +764,8 @@ iomem.c:io_mem_free:
   111|      0|        im->size = im->off = 0;
   112|      0|    }
   113|       |
-  114|    534|    return 0;
-  115|    534|}
+  114|    532|    return 0;
+  115|    532|}
 
 json_parse:
   584|  1.03k|{
@@ -796,14 +796,14 @@ json_parse:
   597|       |
   598|  1.03k|    if((j = json_parse_value(&ps, 1)) == NULL)
   ------------------
-  |  Branch (598:8): [True: 495, False: 541]
+  |  Branch (598:8): [True: 498, False: 539]
   ------------------
-  599|    495|        return ~0;
+  599|    498|        return ~0;
   600|       |
-  601|    541|    json_ws(&ps);
-  602|    541|    if(ps.p != ps.end)
+  601|    539|    json_ws(&ps);
+  602|    539|    if(ps.p != ps.end)
   ------------------
-  |  Branch (602:8): [True: 7, False: 534]
+  |  Branch (602:8): [True: 7, False: 532]
   ------------------
   603|      7|    {
   604|      7|        json_fail(&ps, "text after the value");
@@ -811,188 +811,188 @@ json_parse:
   606|      7|        return ~0;
   607|      7|    }
   608|       |
-  609|    534|    *pj = j;
-  610|    534|    return 0;
-  611|    541|}
+  609|    532|    *pj = j;
+  610|    532|    return 0;
+  611|    539|}
 json_free:
-  614|  18.4k|{
-  615|  18.4k|    size_t i;
+  614|  18.8k|{
+  615|  18.8k|    size_t i;
   616|       |
-  617|  18.4k|    if(j == NULL)
+  617|  18.8k|    if(j == NULL)
   ------------------
-  |  Branch (617:8): [True: 0, False: 18.4k]
+  |  Branch (617:8): [True: 0, False: 18.8k]
   ------------------
   618|      0|        return;
-  619|  34.4k|    for(i = 0; i < j->n; ++i)
+  619|  35.2k|    for(i = 0; i < j->n; ++i)
   ------------------
-  |  Branch (619:16): [True: 15.9k, False: 18.4k]
+  |  Branch (619:16): [True: 16.4k, False: 18.8k]
   ------------------
-  620|  15.9k|    {
-  621|  15.9k|        json_free(j->items[i]);
-  622|  15.9k|        if(j->keys)
+  620|  16.4k|    {
+  621|  16.4k|        json_free(j->items[i]);
+  622|  16.4k|        if(j->keys)
   ------------------
-  |  Branch (622:12): [True: 9.55k, False: 6.43k]
+  |  Branch (622:12): [True: 10.0k, False: 6.39k]
   ------------------
-  623|  9.55k|            U_FREE(j->keys[i]);
+  623|  10.0k|            U_FREE(j->keys[i]);
   ------------------
-  |  |   47|  9.55k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|  10.0k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 9.55k]
-  |  |  ------------------
-  ------------------
-  624|  15.9k|    }
-  625|  18.4k|    U_FREE(j->items);
-  ------------------
-  |  |   47|  18.4k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
-  |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 18.4k]
+  |  |  |  Branch (47:60): [Folded, False: 10.0k]
   |  |  ------------------
   ------------------
-  626|  18.4k|    U_FREE(j->keys);
+  624|  16.4k|    }
+  625|  18.8k|    U_FREE(j->items);
   ------------------
-  |  |   47|  18.4k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|  18.8k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 18.4k]
+  |  |  |  Branch (47:60): [Folded, False: 18.8k]
   |  |  ------------------
   ------------------
-  627|  18.4k|    U_FREE(j->klens);
+  626|  18.8k|    U_FREE(j->keys);
   ------------------
-  |  |   47|  18.4k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|  18.8k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 18.4k]
+  |  |  |  Branch (47:60): [Folded, False: 18.8k]
+  |  |  ------------------
+  ------------------
+  627|  18.8k|    U_FREE(j->klens);
+  ------------------
+  |  |   47|  18.8k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |  ------------------
+  |  |  |  Branch (47:60): [Folded, False: 18.8k]
   |  |  ------------------
   ------------------
   628|       |    U_FREE(j->str);
   ------------------
-  |  |   47|  18.4k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|  18.8k|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 18.4k]
+  |  |  |  Branch (47:60): [Folded, False: 18.8k]
   |  |  ------------------
   ------------------
-  629|  18.4k|    u_free(j);
-  630|  18.4k|}
+  629|  18.8k|    u_free(j);
+  630|  18.8k|}
 json_type:
-  637|  8.14k|{
-  638|  8.14k|    return j ? j->type : JSON_NULL;
+  637|  8.07k|{
+  638|  8.07k|    return j ? j->type : JSON_NULL;
   ------------------
-  |  Branch (638:12): [True: 8.14k, False: 0]
+  |  Branch (638:12): [True: 8.07k, False: 0]
   ------------------
-  639|  8.14k|}
+  639|  8.07k|}
 json_writer_create:
-  726|    534|{
-  727|    534|    json_writer_t *w;
+  726|    532|{
+  727|    532|    json_writer_t *w;
   728|       |
-  729|    534|    dbg_return_if (out == NULL || pw == NULL, ~0);
+  729|    532|    dbg_return_if (out == NULL || pw == NULL, ~0);
   ------------------
   |  |  619|  1.06k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:51): [True: 0, False: 534]
-  |  |  |  Branch (619:51): [True: 0, False: 534]
-  |  |  |  Branch (619:79): [Folded, False: 534]
+  |  |  |  Branch (619:51): [True: 0, False: 532]
+  |  |  |  Branch (619:51): [True: 0, False: 532]
+  |  |  |  Branch (619:79): [Folded, False: 532]
   |  |  ------------------
   ------------------
-  730|    534|    dbg_return_if ((w = u_zalloc(sizeof *w)) == NULL, ~0);
+  730|    532|    dbg_return_if ((w = u_zalloc(sizeof *w)) == NULL, ~0);
   ------------------
-  |  |  619|    534|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    532|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 534]
-  |  |  |  Branch (619:79): [Folded, False: 534]
+  |  |  |  Branch (619:50): [True: 0, False: 532]
+  |  |  |  Branch (619:79): [Folded, False: 532]
   |  |  ------------------
   ------------------
   731|       |
-  732|    534|    w->out = out;
-  733|    534|    *pw = w;
+  732|    532|    w->out = out;
+  733|    532|    *pw = w;
   734|       |
-  735|    534|    return 0;
-  736|    534|}
+  735|    532|    return 0;
+  736|    532|}
 json_writer_free:
-  740|    534|{
-  741|    534|    int rc;
+  740|    532|{
+  741|    532|    int rc;
   742|       |
-  743|    534|    if(w == NULL)
+  743|    532|    if(w == NULL)
   ------------------
-  |  Branch (743:8): [True: 0, False: 534]
+  |  Branch (743:8): [True: 0, False: 532]
   ------------------
   744|      0|        return ~0;
-  745|    534|    rc = (w->failed || w->depth || !w->done) ? ~0 : 0;
+  745|    532|    rc = (w->failed || w->depth || !w->done) ? ~0 : 0;
   ------------------
-  |  Branch (745:11): [True: 0, False: 534]
-  |  Branch (745:24): [True: 0, False: 534]
-  |  Branch (745:36): [True: 0, False: 534]
+  |  Branch (745:11): [True: 0, False: 532]
+  |  Branch (745:24): [True: 0, False: 532]
+  |  Branch (745:36): [True: 0, False: 532]
   ------------------
-  746|    534|    u_free(w);
+  746|    532|    u_free(w);
   747|       |
-  748|    534|    return rc;
-  749|    534|}
+  748|    532|    return rc;
+  749|    532|}
 json_begin_object:
   853|  1.97k|int json_begin_object(json_writer_t *w) { return json_begin(w, 'o'); }
 json_end_object:
   854|  1.97k|int json_end_object(json_writer_t *w)   { return json_end(w, 'o'); }
 json_begin_array:
-  855|    978|int json_begin_array(json_writer_t *w)  { return json_begin(w, 'a'); }
+  855|    976|int json_begin_array(json_writer_t *w)  { return json_begin(w, 'a'); }
 json_end_array:
-  856|    978|int json_end_array(json_writer_t *w)    { return json_end(w, 'a'); }
+  856|    976|int json_end_array(json_writer_t *w)    { return json_end(w, 'a'); }
 json_keyn:
-  861|  1.95k|{
-  862|  1.95k|    dbg_return_if (w == NULL || key == NULL, ~0);
+  861|  1.91k|{
+  862|  1.91k|    dbg_return_if (w == NULL || key == NULL, ~0);
   ------------------
-  |  |  619|  3.90k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  3.83k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:51): [True: 0, False: 1.95k]
-  |  |  |  Branch (619:51): [True: 0, False: 1.95k]
-  |  |  |  Branch (619:79): [Folded, False: 1.95k]
+  |  |  |  Branch (619:51): [True: 0, False: 1.91k]
+  |  |  |  Branch (619:51): [True: 0, False: 1.91k]
+  |  |  |  Branch (619:79): [Folded, False: 1.91k]
   |  |  ------------------
   ------------------
   863|       |
-  864|  1.95k|    if(w->failed || w->depth == 0 || w->kind[w->depth] != 'o' || w->after_key)
+  864|  1.91k|    if(w->failed || w->depth == 0 || w->kind[w->depth] != 'o' || w->after_key)
   ------------------
-  |  Branch (864:8): [True: 0, False: 1.95k]
-  |  Branch (864:21): [True: 0, False: 1.95k]
-  |  Branch (864:38): [True: 0, False: 1.95k]
-  |  Branch (864:66): [True: 0, False: 1.95k]
+  |  Branch (864:8): [True: 0, False: 1.91k]
+  |  Branch (864:21): [True: 0, False: 1.91k]
+  |  Branch (864:38): [True: 0, False: 1.91k]
+  |  Branch (864:66): [True: 0, False: 1.91k]
   ------------------
   865|      0|        return w->failed = 1, ~0;
-  866|  1.95k|    if(w->count[w->depth]++)
+  866|  1.91k|    if(w->count[w->depth]++)
   ------------------
-  |  Branch (866:8): [True: 1.04k, False: 904]
+  |  Branch (866:8): [True: 1.01k, False: 902]
   ------------------
-  867|  1.04k|        json_put(w, ",", 1);
-  868|  1.95k|    json_put_string(w, key, len);
-  869|  1.95k|    w->after_key = 1;
-  870|  1.95k|    return json_put(w, ":", 1);
-  871|  1.95k|}
+  867|  1.01k|        json_put(w, ",", 1);
+  868|  1.91k|    json_put_string(w, key, len);
+  869|  1.91k|    w->after_key = 1;
+  870|  1.91k|    return json_put(w, ":", 1);
+  871|  1.91k|}
 json_strn:
-  879|  1.10k|{
-  880|  1.10k|    dbg_return_if (w == NULL, ~0);
+  879|  1.09k|{
+  880|  1.09k|    dbg_return_if (w == NULL, ~0);
   ------------------
-  |  |  619|  1.10k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  1.09k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 1.10k]
-  |  |  |  Branch (619:79): [Folded, False: 1.10k]
+  |  |  |  Branch (619:50): [True: 0, False: 1.09k]
+  |  |  |  Branch (619:79): [Folded, False: 1.09k]
   |  |  ------------------
   ------------------
   881|       |
-  882|  1.10k|    if(s == NULL)
+  882|  1.09k|    if(s == NULL)
   ------------------
-  |  Branch (882:8): [True: 0, False: 1.10k]
+  |  Branch (882:8): [True: 0, False: 1.09k]
   ------------------
   883|      0|        return json_null(w);
-  884|  1.10k|    if(json_pre_value(w) || json_put_string(w, s, len))
+  884|  1.09k|    if(json_pre_value(w) || json_put_string(w, s, len))
   ------------------
-  |  Branch (884:8): [True: 0, False: 1.10k]
-  |  Branch (884:29): [True: 0, False: 1.10k]
+  |  Branch (884:8): [True: 0, False: 1.09k]
+  |  Branch (884:29): [True: 0, False: 1.09k]
   ------------------
   885|      0|        return ~0;
-  886|  1.10k|    json_post_value(w);
-  887|  1.10k|    return 0;
-  888|  1.10k|}
+  886|  1.09k|    json_post_value(w);
+  887|  1.09k|    return 0;
+  888|  1.09k|}
 json_int:
-  906|  2.47k|{
-  907|  2.47k|    char buf[32];
+  906|  2.41k|{
+  907|  2.41k|    char buf[32];
   908|       |
-  909|  2.47k|    (void) snprintf(buf, sizeof buf, "%lld", (long long) v);
-  910|  2.47k|    return json_raw_value(w, buf);
-  911|  2.47k|}
+  909|  2.41k|    (void) snprintf(buf, sizeof buf, "%lld", (long long) v);
+  910|  2.41k|    return json_raw_value(w, buf);
+  911|  2.41k|}
 json_double:
   915|  1.15k|{
   916|  1.15k|    char buf[40];
@@ -1009,135 +1009,135 @@ json_double:
   921|  1.15k|    return json_raw_value(w, buf);
   922|  1.15k|}
 json_boolean:
-  925|    448|{
-  926|    448|    return json_raw_value(w, b ? "true" : "false");
+  925|    440|{
+  926|    440|    return json_raw_value(w, b ? "true" : "false");
   ------------------
-  |  Branch (926:30): [True: 382, False: 66]
+  |  Branch (926:30): [True: 374, False: 66]
   ------------------
-  927|    448|}
+  927|    440|}
 json_null:
   930|     14|{
   931|     14|    return json_raw_value(w, "null");
   932|     14|}
 json_value:
-  936|  8.14k|{
-  937|  8.14k|    size_t i;
+  936|  8.07k|{
+  937|  8.07k|    size_t i;
   938|       |
-  939|  8.14k|    dbg_return_if (w == NULL, ~0);
+  939|  8.07k|    dbg_return_if (w == NULL, ~0);
   ------------------
-  |  |  619|  8.14k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  8.07k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 8.14k]
-  |  |  |  Branch (619:79): [Folded, False: 8.14k]
+  |  |  |  Branch (619:50): [True: 0, False: 8.07k]
+  |  |  |  Branch (619:79): [Folded, False: 8.07k]
   |  |  ------------------
   ------------------
   940|       |
-  941|  8.14k|    switch(json_type(j))
+  941|  8.07k|    switch(json_type(j))
   ------------------
-  |  Branch (941:12): [True: 8.14k, False: 0]
+  |  Branch (941:12): [True: 8.07k, False: 0]
   ------------------
-  942|  8.14k|    {
+  942|  8.07k|    {
   943|     14|    case JSON_NULL:   return json_null(w);
   ------------------
-  |  Branch (943:5): [True: 14, False: 8.12k]
+  |  Branch (943:5): [True: 14, False: 8.05k]
   ------------------
-  944|    382|    case JSON_TRUE:   return json_boolean(w, 1);
+  944|    374|    case JSON_TRUE:   return json_boolean(w, 1);
   ------------------
-  |  Branch (944:5): [True: 382, False: 7.76k]
+  |  Branch (944:5): [True: 374, False: 7.69k]
   ------------------
   945|     66|    case JSON_FALSE:  return json_boolean(w, 0);
   ------------------
-  |  Branch (945:5): [True: 66, False: 8.07k]
+  |  Branch (945:5): [True: 66, False: 8.00k]
   ------------------
-  946|  1.10k|    case JSON_STRING: return json_strn(w, j->str, j->slen);
+  946|  1.09k|    case JSON_STRING: return json_strn(w, j->str, j->slen);
   ------------------
-  |  Branch (946:5): [True: 1.10k, False: 7.04k]
+  |  Branch (946:5): [True: 1.09k, False: 6.97k]
   ------------------
-  947|  3.62k|    case JSON_NUMBER:
+  947|  3.57k|    case JSON_NUMBER:
   ------------------
-  |  Branch (947:5): [True: 3.62k, False: 4.51k]
+  |  Branch (947:5): [True: 3.57k, False: 4.50k]
   ------------------
-  948|  3.62k|        return j->is_int ? json_int(w, j->ival) : json_double(w, j->num);
+  948|  3.57k|        return j->is_int ? json_int(w, j->ival) : json_double(w, j->num);
   ------------------
-  |  Branch (948:16): [True: 2.47k, False: 1.15k]
+  |  Branch (948:16): [True: 2.41k, False: 1.15k]
   ------------------
-  949|    978|    case JSON_ARRAY:
+  949|    976|    case JSON_ARRAY:
   ------------------
-  |  Branch (949:5): [True: 978, False: 7.16k]
+  |  Branch (949:5): [True: 976, False: 7.09k]
   ------------------
-  950|    978|        if(json_begin_array(w))
+  950|    976|        if(json_begin_array(w))
   ------------------
-  |  Branch (950:12): [True: 0, False: 978]
+  |  Branch (950:12): [True: 0, False: 976]
   ------------------
   951|      0|            return ~0;
-  952|  6.63k|        for(i = 0; i < j->n; ++i)
+  952|  6.59k|        for(i = 0; i < j->n; ++i)
   ------------------
-  |  Branch (952:20): [True: 5.65k, False: 978]
+  |  Branch (952:20): [True: 5.62k, False: 976]
   ------------------
-  953|  5.65k|            if(json_value(w, j->items[i]))
+  953|  5.62k|            if(json_value(w, j->items[i]))
   ------------------
-  |  Branch (953:16): [True: 0, False: 5.65k]
+  |  Branch (953:16): [True: 0, False: 5.62k]
   ------------------
   954|      0|                return ~0;
-  955|    978|        return json_end_array(w);
+  955|    976|        return json_end_array(w);
   956|  1.97k|    case JSON_OBJECT:
   ------------------
-  |  Branch (956:5): [True: 1.97k, False: 6.16k]
+  |  Branch (956:5): [True: 1.97k, False: 6.09k]
   ------------------
   957|  1.97k|        if(json_begin_object(w))
   ------------------
   |  Branch (957:12): [True: 0, False: 1.97k]
   ------------------
   958|      0|            return ~0;
-  959|  3.92k|        for(i = 0; i < j->n; ++i)
+  959|  3.89k|        for(i = 0; i < j->n; ++i)
   ------------------
-  |  Branch (959:20): [True: 1.95k, False: 1.97k]
+  |  Branch (959:20): [True: 1.91k, False: 1.97k]
   ------------------
-  960|  1.95k|            if(json_keyn(w, j->keys[i], j->klens[i]) ||
+  960|  1.91k|            if(json_keyn(w, j->keys[i], j->klens[i]) ||
   ------------------
-  |  Branch (960:16): [True: 0, False: 1.95k]
+  |  Branch (960:16): [True: 0, False: 1.91k]
   ------------------
-  961|  1.95k|                    json_value(w, j->items[i]))
+  961|  1.91k|                    json_value(w, j->items[i]))
   ------------------
-  |  Branch (961:21): [True: 0, False: 1.95k]
+  |  Branch (961:21): [True: 0, False: 1.91k]
   ------------------
   962|      0|                return ~0;
   963|  1.97k|        return json_end_object(w);
-  964|  8.14k|    }
+  964|  8.07k|    }
   965|      0|    return ~0;
-  966|  8.14k|}
+  966|  8.07k|}
 json.c:json_parse_value:
-  535|  18.5k|{
-  536|  18.5k|    json_t *j;
+  535|  19.0k|{
+  536|  19.0k|    json_t *j;
   537|       |
-  538|  18.5k|    if(depth > JSON_MAX_DEPTH)
+  538|  19.0k|    if(depth > JSON_MAX_DEPTH)
   ------------------
-  |  Branch (538:8): [True: 1, False: 18.5k]
+  |  Branch (538:8): [True: 1, False: 19.0k]
   ------------------
   539|      1|        return json_fail(ps, "nested too deep"), NULL;
   540|       |
-  541|  18.5k|    json_ws(ps);
-  542|  18.5k|    if(ps->p >= ps->end)
+  541|  19.0k|    json_ws(ps);
+  542|  19.0k|    if(ps->p >= ps->end)
   ------------------
-  |  Branch (542:8): [True: 85, False: 18.4k]
+  |  Branch (542:8): [True: 87, False: 18.9k]
   ------------------
-  543|     85|        return json_fail(ps, "unexpected end"), NULL;
+  543|     87|        return json_fail(ps, "unexpected end"), NULL;
   544|       |
-  545|  18.4k|    switch(*ps->p)
-  546|  18.4k|    {
-  547|  2.72k|    case '{':
+  545|  18.9k|    switch(*ps->p)
+  546|  18.9k|    {
+  547|  2.75k|    case '{':
   ------------------
-  |  Branch (547:5): [True: 2.72k, False: 15.7k]
+  |  Branch (547:5): [True: 2.75k, False: 16.1k]
   ------------------
-  548|  2.72k|        return json_parse_object(ps, depth);
+  548|  2.75k|        return json_parse_object(ps, depth);
   549|  2.05k|    case '[':
   ------------------
-  |  Branch (549:5): [True: 2.05k, False: 16.4k]
+  |  Branch (549:5): [True: 2.05k, False: 16.8k]
   ------------------
   550|  2.05k|        return json_parse_array(ps, depth);
   551|  1.23k|    case '"':
   ------------------
-  |  Branch (551:5): [True: 1.23k, False: 17.2k]
+  |  Branch (551:5): [True: 1.23k, False: 17.6k]
   ------------------
   552|  1.23k|        if((j = json_new(JSON_STRING)) == NULL)
   ------------------
@@ -1146,310 +1146,310 @@ json.c:json_parse_value:
   553|      0|            return json_fail(ps, "out of memory"), NULL;
   554|  1.23k|        if(json_parse_string(ps, &j->str, &j->slen))
   ------------------
-  |  Branch (554:12): [True: 109, False: 1.12k]
+  |  Branch (554:12): [True: 110, False: 1.12k]
   ------------------
-  555|    109|        {
-  556|    109|            json_free(j);
-  557|    109|            return NULL;
-  558|    109|        }
+  555|    110|        {
+  556|    110|            json_free(j);
+  557|    110|            return NULL;
+  558|    110|        }
   559|  1.12k|        return j;
-  560|    387|    case 't':
+  560|    379|    case 't':
   ------------------
-  |  Branch (560:5): [True: 387, False: 18.0k]
+  |  Branch (560:5): [True: 379, False: 18.5k]
   ------------------
-  561|    387|        return json_parse_literal(ps, "true", JSON_TRUE);
+  561|    379|        return json_parse_literal(ps, "true", JSON_TRUE);
   562|     70|    case 'f':
   ------------------
-  |  Branch (562:5): [True: 70, False: 18.3k]
+  |  Branch (562:5): [True: 70, False: 18.8k]
   ------------------
   563|     70|        return json_parse_literal(ps, "false", JSON_FALSE);
   564|     22|    case 'n':
   ------------------
-  |  Branch (564:5): [True: 22, False: 18.4k]
+  |  Branch (564:5): [True: 22, False: 18.8k]
   ------------------
   565|     22|        return json_parse_literal(ps, "null", JSON_NULL);
-  566|  11.9k|    default:
+  566|  12.4k|    default:
   ------------------
-  |  Branch (566:5): [True: 11.9k, False: 6.49k]
+  |  Branch (566:5): [True: 12.4k, False: 6.51k]
   ------------------
-  567|  11.9k|        return json_parse_number(ps);
-  568|  18.4k|    }
-  569|  18.4k|}
+  567|  12.4k|        return json_parse_number(ps);
+  568|  18.9k|    }
+  569|  18.9k|}
 json.c:json_parse_object:
-  470|  2.72k|{
-  471|  2.72k|    json_t *j, *item;
-  472|  2.72k|    char *key = NULL;
-  473|  2.72k|    size_t klen, *slots = NULL, cap = 0;
+  470|  2.75k|{
+  471|  2.75k|    json_t *j, *item;
+  472|  2.75k|    char *key = NULL;
+  473|  2.75k|    size_t klen, *slots = NULL, cap = 0;
   474|       |
-  475|  2.72k|    ps->p++;    /* '{' */
-  476|  2.72k|    if((j = json_new(JSON_OBJECT)) == NULL)
+  475|  2.75k|    ps->p++;    /* '{' */
+  476|  2.75k|    if((j = json_new(JSON_OBJECT)) == NULL)
   ------------------
-  |  Branch (476:8): [True: 0, False: 2.72k]
+  |  Branch (476:8): [True: 0, False: 2.75k]
   ------------------
   477|      0|        return json_fail(ps, "out of memory"), NULL;
   478|       |
-  479|  2.72k|    json_ws(ps);
-  480|  2.72k|    if(ps->p < ps->end && *ps->p == '}')
+  479|  2.75k|    json_ws(ps);
+  480|  2.75k|    if(ps->p < ps->end && *ps->p == '}')
   ------------------
-  |  Branch (480:8): [True: 2.70k, False: 23]
-  |  Branch (480:27): [True: 1.08k, False: 1.62k]
+  |  Branch (480:8): [True: 2.73k, False: 24]
+  |  Branch (480:27): [True: 1.08k, False: 1.65k]
   ------------------
   481|  1.08k|    {
   482|  1.08k|        ps->p++;
   483|  1.08k|        return j;
   484|  1.08k|    }
-  485|  1.64k|    for(;;)
-  486|  10.2k|    {
-  487|  10.2k|        json_ws(ps);
-  488|  10.2k|        if(ps->p >= ps->end || *ps->p != '"')
+  485|  1.67k|    for(;;)
+  486|  10.7k|    {
+  487|  10.7k|        json_ws(ps);
+  488|  10.7k|        if(ps->p >= ps->end || *ps->p != '"')
   ------------------
-  |  Branch (488:12): [True: 50, False: 10.2k]
-  |  Branch (488:32): [True: 8, False: 10.1k]
+  |  Branch (488:12): [True: 52, False: 10.6k]
+  |  Branch (488:32): [True: 8, False: 10.6k]
   ------------------
-  489|     58|        {
-  490|     58|            json_fail(ps, "expected a key");
-  491|     58|            goto err;
-  492|     58|        }
-  493|  10.1k|        if(json_parse_string(ps, &key, &klen) ||
+  489|     60|        {
+  490|     60|            json_fail(ps, "expected a key");
+  491|     60|            goto err;
+  492|     60|        }
+  493|  10.6k|        if(json_parse_string(ps, &key, &klen) ||
   ------------------
-  |  Branch (493:12): [True: 8, False: 10.1k]
+  |  Branch (493:12): [True: 7, False: 10.6k]
   ------------------
-  494|  10.1k|                json_check_key(ps, j, key, klen, &slots, &cap))
+  494|  10.6k|                json_check_key(ps, j, key, klen, &slots, &cap))
   ------------------
-  |  Branch (494:17): [True: 31, False: 10.1k]
+  |  Branch (494:17): [True: 30, False: 10.6k]
   ------------------
-  495|     39|            goto err;
-  496|  10.1k|        json_ws(ps);
-  497|  10.1k|        if(ps->p >= ps->end || *ps->p != ':')
+  495|     37|            goto err;
+  496|  10.6k|        json_ws(ps);
+  497|  10.6k|        if(ps->p >= ps->end || *ps->p != ':')
   ------------------
-  |  Branch (497:12): [True: 58, False: 10.1k]
-  |  Branch (497:32): [True: 19, False: 10.0k]
+  |  Branch (497:12): [True: 58, False: 10.5k]
+  |  Branch (497:32): [True: 19, False: 10.5k]
   ------------------
   498|     77|        {
   499|     77|            json_fail(ps, "expected ':'");
   500|     77|            goto err;
   501|     77|        }
-  502|  10.0k|        ps->p++;
-  503|  10.0k|        if((item = json_parse_value(ps, depth + 1)) == NULL)
+  502|  10.5k|        ps->p++;
+  503|  10.5k|        if((item = json_parse_value(ps, depth + 1)) == NULL)
   ------------------
-  |  Branch (503:12): [True: 526, False: 9.55k]
+  |  Branch (503:12): [True: 559, False: 10.0k]
   ------------------
-  504|    526|            goto err;
-  505|  9.55k|        if(json_push(j, item, key, klen))
+  504|    559|            goto err;
+  505|  10.0k|        if(json_push(j, item, key, klen))
   ------------------
-  |  Branch (505:12): [True: 0, False: 9.55k]
+  |  Branch (505:12): [True: 0, False: 10.0k]
   ------------------
   506|      0|        {
   507|      0|            json_free(item);
   508|      0|            json_fail(ps, "out of memory");
   509|      0|            goto err;
   510|      0|        }
-  511|  9.55k|        key = NULL;
-  512|  9.55k|        json_ws(ps);
-  513|  9.55k|        if(ps->p < ps->end && *ps->p == ',')
+  511|  10.0k|        key = NULL;
+  512|  10.0k|        json_ws(ps);
+  513|  10.0k|        if(ps->p < ps->end && *ps->p == ',')
   ------------------
-  |  Branch (513:12): [True: 9.53k, False: 24]
-  |  Branch (513:31): [True: 8.60k, False: 924]
+  |  Branch (513:12): [True: 9.98k, False: 24]
+  |  Branch (513:31): [True: 9.06k, False: 921]
   ------------------
-  514|  8.60k|        {
-  515|  8.60k|            ps->p++;
-  516|  8.60k|            continue;
-  517|  8.60k|        }
-  518|    948|        if(ps->p < ps->end && *ps->p == '}')
+  514|  9.06k|        {
+  515|  9.06k|            ps->p++;
+  516|  9.06k|            continue;
+  517|  9.06k|        }
+  518|    945|        if(ps->p < ps->end && *ps->p == '}')
   ------------------
-  |  Branch (518:12): [True: 924, False: 24]
-  |  Branch (518:31): [True: 914, False: 10]
+  |  Branch (518:12): [True: 921, False: 24]
+  |  Branch (518:31): [True: 912, False: 9]
   ------------------
-  519|    914|        {
-  520|    914|            ps->p++;
-  521|    914|            U_FREE(slots);
+  519|    912|        {
+  520|    912|            ps->p++;
+  521|    912|            U_FREE(slots);
   ------------------
-  |  |   47|    914|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|    912|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 914]
-  |  |  ------------------
-  ------------------
-  522|    914|            return j;
-  523|    914|        }
-  524|     34|        json_fail(ps, "expected ',' or '}'");
-  525|     34|        goto err;
-  526|    948|    }
-  527|    734|err:
-  528|    734|    U_FREE(slots);
-  ------------------
-  |  |   47|    734|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
-  |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 734]
+  |  |  |  Branch (47:60): [Folded, False: 912]
   |  |  ------------------
   ------------------
-  529|    734|    U_FREE(key);
+  522|    912|            return j;
+  523|    912|        }
+  524|     33|        json_fail(ps, "expected ',' or '}'");
+  525|     33|        goto err;
+  526|    945|    }
+  527|    766|err:
+  528|    766|    U_FREE(slots);
   ------------------
-  |  |   47|    734|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|    766|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 734]
+  |  |  |  Branch (47:60): [Folded, False: 766]
   |  |  ------------------
   ------------------
-  530|    734|    json_free(j);
+  529|    766|    U_FREE(key);
+  ------------------
+  |  |   47|    766|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |  ------------------
+  |  |  |  Branch (47:60): [Folded, False: 766]
+  |  |  ------------------
+  ------------------
+  530|    766|    json_free(j);
   531|       |    return NULL;
-  532|  1.64k|}
+  532|  1.67k|}
 json.c:json_check_key:
-  426|  10.1k|{
-  427|  10.1k|    size_t i, pos;
+  426|  10.6k|{
+  427|  10.6k|    size_t i, pos;
   428|       |
-  429|  10.1k|    if(j->n < 16)
+  429|  10.6k|    if(j->n < 16)
   ------------------
-  |  Branch (429:8): [True: 8.99k, False: 1.19k]
+  |  Branch (429:8): [True: 9.43k, False: 1.24k]
   ------------------
-  430|  8.99k|    {
-  431|  61.2k|        for(i = 0; i < j->n; ++i)
+  430|  9.43k|    {
+  431|  65.0k|        for(i = 0; i < j->n; ++i)
   ------------------
-  |  Branch (431:20): [True: 52.3k, False: 8.98k]
+  |  Branch (431:20): [True: 55.6k, False: 9.42k]
   ------------------
-  432|  52.3k|            if(j->klens[i] == klen && !memcmp(j->keys[i], key, klen))
+  432|  55.6k|            if(j->klens[i] == klen && !memcmp(j->keys[i], key, klen))
   ------------------
-  |  Branch (432:16): [True: 13.0k, False: 39.2k]
-  |  Branch (432:39): [True: 7, False: 13.0k]
+  |  Branch (432:16): [True: 14.0k, False: 41.6k]
+  |  Branch (432:39): [True: 7, False: 13.9k]
   ------------------
   433|      7|                goto duplicate;
-  434|  8.98k|        return 0;
-  435|  8.99k|    }
+  434|  9.42k|        return 0;
+  435|  9.43k|    }
   436|       |
-  437|  1.19k|    if(j->n >= *cap / 2)
+  437|  1.24k|    if(j->n >= *cap / 2)
   ------------------
-  |  Branch (437:8): [True: 413, False: 784]
+  |  Branch (437:8): [True: 441, False: 800]
   ------------------
-  438|    413|    {
+  438|    441|    {
   439|       |        /* n is a power of two at each growth. Keep the load at most 1/2. */
-  440|    413|        U_FREE(*slots);
+  440|    441|        U_FREE(*slots);
   ------------------
-  |  |   47|    413|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
+  |  |   47|    441|#define U_FREE(ptr) do { u_free(ptr); ptr = NULL; } while (0)
   |  |  ------------------
-  |  |  |  Branch (47:60): [Folded, False: 413]
+  |  |  |  Branch (47:60): [Folded, False: 441]
   |  |  ------------------
   ------------------
-  441|    413|        if(j->n > SIZE_MAX / 4 / sizeof **slots ||
+  441|    441|        if(j->n > SIZE_MAX / 4 / sizeof **slots ||
   ------------------
-  |  Branch (441:12): [True: 0, False: 413]
+  |  Branch (441:12): [True: 0, False: 441]
   ------------------
-  442|    413|                (*slots = u_zalloc(4 * j->n * sizeof **slots)) == NULL)
+  442|    441|                (*slots = u_zalloc(4 * j->n * sizeof **slots)) == NULL)
   ------------------
-  |  Branch (442:17): [True: 0, False: 413]
+  |  Branch (442:17): [True: 0, False: 441]
   ------------------
   443|      0|            return json_fail(ps, "out of memory"), ~0;
-  444|    413|        *cap = 4 * j->n;
-  445|  7.02k|        for(i = 0; i < j->n; ++i)
+  444|    441|        *cap = 4 * j->n;
+  445|  7.49k|        for(i = 0; i < j->n; ++i)
   ------------------
-  |  Branch (445:20): [True: 6.60k, False: 413]
+  |  Branch (445:20): [True: 7.05k, False: 441]
   ------------------
-  446|  6.60k|        {
-  447|  6.60k|            pos = json_key_hash(j->keys[i], j->klens[i]) & (*cap - 1);
-  448|  7.41k|            while((*slots)[pos])
+  446|  7.05k|        {
+  447|  7.05k|            pos = json_key_hash(j->keys[i], j->klens[i]) & (*cap - 1);
+  448|  7.91k|            while((*slots)[pos])
   ------------------
-  |  Branch (448:19): [True: 811, False: 6.60k]
+  |  Branch (448:19): [True: 862, False: 7.05k]
   ------------------
-  449|    811|                pos = (pos + 1) & (*cap - 1);
-  450|  6.60k|            (*slots)[pos] = i + 1;
-  451|  6.60k|        }
-  452|    413|    }
+  449|    862|                pos = (pos + 1) & (*cap - 1);
+  450|  7.05k|            (*slots)[pos] = i + 1;
+  451|  7.05k|        }
+  452|    441|    }
   453|       |
-  454|  1.19k|    pos = json_key_hash(key, klen) & (*cap - 1);
-  455|  1.96k|    while((*slots)[pos])
+  454|  1.24k|    pos = json_key_hash(key, klen) & (*cap - 1);
+  455|  2.01k|    while((*slots)[pos])
   ------------------
-  |  Branch (455:11): [True: 787, False: 1.17k]
+  |  Branch (455:11): [True: 793, False: 1.21k]
   ------------------
-  456|    787|    {
-  457|    787|        i = (*slots)[pos] - 1;
-  458|    787|        if(j->klens[i] == klen && !memcmp(j->keys[i], key, klen))
+  456|    793|    {
+  457|    793|        i = (*slots)[pos] - 1;
+  458|    793|        if(j->klens[i] == klen && !memcmp(j->keys[i], key, klen))
   ------------------
-  |  Branch (458:12): [True: 292, False: 495]
-  |  Branch (458:35): [True: 24, False: 268]
+  |  Branch (458:12): [True: 299, False: 494]
+  |  Branch (458:35): [True: 23, False: 276]
   ------------------
-  459|     24|            goto duplicate;
-  460|    763|        pos = (pos + 1) & (*cap - 1);
-  461|    763|    }
-  462|  1.17k|    (*slots)[pos] = j->n + 1;
-  463|  1.17k|    return 0;
-  464|     31|duplicate:
-  465|     31|    json_fail(ps, "duplicate key");
-  466|     31|    return ~0;
-  467|  1.19k|}
+  459|     23|            goto duplicate;
+  460|    770|        pos = (pos + 1) & (*cap - 1);
+  461|    770|    }
+  462|  1.21k|    (*slots)[pos] = j->n + 1;
+  463|  1.21k|    return 0;
+  464|     30|duplicate:
+  465|     30|    json_fail(ps, "duplicate key");
+  466|     30|    return ~0;
+  467|  1.24k|}
 json.c:json_key_hash:
-  415|  7.80k|{
-  416|  7.80k|    uint32_t h = 2166136261u;
-  417|  7.80k|    size_t i;
+  415|  8.29k|{
+  416|  8.29k|    uint32_t h = 2166136261u;
+  417|  8.29k|    size_t i;
   418|       |
-  419|  24.6k|    for(i = 0; i < len; ++i)
+  419|  25.9k|    for(i = 0; i < len; ++i)
   ------------------
-  |  Branch (419:16): [True: 16.8k, False: 7.80k]
+  |  Branch (419:16): [True: 17.6k, False: 8.29k]
   ------------------
-  420|  16.8k|        h = (h ^ (unsigned char)key[i]) * 16777619u;
-  421|  7.80k|    return h;
-  422|  7.80k|}
+  420|  17.6k|        h = (h ^ (unsigned char)key[i]) * 16777619u;
+  421|  8.29k|    return h;
+  422|  8.29k|}
 json.c:json_push:
-  114|  15.9k|{
-  115|  15.9k|    size_t cap;
-  116|  15.9k|    void *m;
+  114|  16.4k|{
+  115|  16.4k|    size_t cap;
+  116|  16.4k|    void *m;
   117|       |
-  118|  15.9k|    if(j->n == j->cap)
+  118|  16.4k|    if(j->n == j->cap)
   ------------------
-  |  Branch (118:8): [True: 3.93k, False: 12.0k]
+  |  Branch (118:8): [True: 4.02k, False: 12.3k]
   ------------------
-  119|  3.93k|    {
-  120|  3.93k|        cap = j->cap ? j->cap * 2 : 4;
+  119|  4.02k|    {
+  120|  4.02k|        cap = j->cap ? j->cap * 2 : 4;
   ------------------
-  |  Branch (120:15): [True: 1.47k, False: 2.46k]
+  |  Branch (120:15): [True: 1.53k, False: 2.48k]
   ------------------
-  121|  3.93k|        dbg_err_if((m = u_realloc(j->items, cap * sizeof *j->items)) == NULL);
+  121|  4.02k|        dbg_err_if((m = u_realloc(j->items, cap * sizeof *j->items)) == NULL);
   ------------------
-  |  |  626|  3.93k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  626|  4.02k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 3.93k]
-  |  |  |  Branch (626:77): [Folded, False: 3.93k]
-  |  |  ------------------
-  ------------------
-  122|  3.93k|        j->items = m;
-  123|  3.93k|        if(j->type == JSON_OBJECT)
-  ------------------
-  |  Branch (123:12): [True: 2.55k, False: 1.38k]
-  ------------------
-  124|  2.55k|        {
-  125|  2.55k|            dbg_err_if((m = u_realloc(j->keys, cap * sizeof *j->keys)) == NULL);
-  ------------------
-  |  |  626|  2.55k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
-  |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 2.55k]
-  |  |  |  Branch (626:77): [Folded, False: 2.55k]
+  |  |  |  Branch (626:50): [True: 0, False: 4.02k]
+  |  |  |  Branch (626:77): [Folded, False: 4.02k]
   |  |  ------------------
   ------------------
-  126|  2.55k|            j->keys = m;
-  127|  2.55k|            dbg_err_if((m = u_realloc(j->klens, cap * sizeof *j->klens))
+  122|  4.02k|        j->items = m;
+  123|  4.02k|        if(j->type == JSON_OBJECT)
   ------------------
-  |  |  626|  2.55k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  Branch (123:12): [True: 2.64k, False: 1.38k]
+  ------------------
+  124|  2.64k|        {
+  125|  2.64k|            dbg_err_if((m = u_realloc(j->keys, cap * sizeof *j->keys)) == NULL);
+  ------------------
+  |  |  626|  2.64k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 0, False: 2.55k]
-  |  |  |  Branch (626:77): [Folded, False: 2.55k]
+  |  |  |  Branch (626:50): [True: 0, False: 2.64k]
+  |  |  |  Branch (626:77): [Folded, False: 2.64k]
   |  |  ------------------
   ------------------
-  128|  2.55k|                    == NULL);
-  129|  2.55k|            j->klens = m;
-  130|  2.55k|        }
-  131|  3.93k|        j->cap = cap;
-  132|  3.93k|    }
-  133|  15.9k|    j->items[j->n] = item;
-  134|  15.9k|    if(j->type == JSON_OBJECT)
+  126|  2.64k|            j->keys = m;
+  127|  2.64k|            dbg_err_if((m = u_realloc(j->klens, cap * sizeof *j->klens))
   ------------------
-  |  Branch (134:8): [True: 9.55k, False: 6.43k]
+  |  |  626|  2.64k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
+  |  |  ------------------
+  |  |  |  Branch (626:50): [True: 0, False: 2.64k]
+  |  |  |  Branch (626:77): [Folded, False: 2.64k]
+  |  |  ------------------
   ------------------
-  135|  9.55k|    {
-  136|  9.55k|        j->keys[j->n] = key;
-  137|  9.55k|        j->klens[j->n] = klen;
-  138|  9.55k|    }
-  139|  15.9k|    j->n++;
+  128|  2.64k|                    == NULL);
+  129|  2.64k|            j->klens = m;
+  130|  2.64k|        }
+  131|  4.02k|        j->cap = cap;
+  132|  4.02k|    }
+  133|  16.4k|    j->items[j->n] = item;
+  134|  16.4k|    if(j->type == JSON_OBJECT)
+  ------------------
+  |  Branch (134:8): [True: 10.0k, False: 6.39k]
+  ------------------
+  135|  10.0k|    {
+  136|  10.0k|        j->keys[j->n] = key;
+  137|  10.0k|        j->klens[j->n] = klen;
+  138|  10.0k|    }
+  139|  16.4k|    j->n++;
   140|       |
-  141|  15.9k|    return 0;
+  141|  16.4k|    return 0;
   142|      0|err:
   143|      0|    return ~0;
-  144|  15.9k|}
+  144|  16.4k|}
 json.c:json_parse_array:
   370|  2.05k|{
   371|  2.05k|    json_t *j, *item;
@@ -1465,182 +1465,182 @@ json.c:json_parse_array:
   378|  2.05k|    if(ps->p < ps->end && *ps->p == ']')
   ------------------
   |  Branch (378:8): [True: 2.00k, False: 46]
-  |  Branch (378:27): [True: 162, False: 1.84k]
+  |  Branch (378:27): [True: 161, False: 1.84k]
   ------------------
-  379|    162|    {
-  380|    162|        ps->p++;
-  381|    162|        return j;
-  382|    162|    }
-  383|  1.88k|    for(;;)
-  384|  7.43k|    {
-  385|  7.43k|        if((item = json_parse_value(ps, depth + 1)) == NULL)
+  379|    161|    {
+  380|    161|        ps->p++;
+  381|    161|        return j;
+  382|    161|    }
+  383|  1.89k|    for(;;)
+  384|  7.40k|    {
+  385|  7.40k|        if((item = json_parse_value(ps, depth + 1)) == NULL)
   ------------------
-  |  Branch (385:12): [True: 1.00k, False: 6.43k]
+  |  Branch (385:12): [True: 1.00k, False: 6.39k]
   ------------------
   386|  1.00k|            goto err;
-  387|  6.43k|        if(json_push(j, item, NULL, 0))
+  387|  6.39k|        if(json_push(j, item, NULL, 0))
   ------------------
-  |  Branch (387:12): [True: 0, False: 6.43k]
+  |  Branch (387:12): [True: 0, False: 6.39k]
   ------------------
   388|      0|        {
   389|      0|            json_free(item);
   390|      0|            json_fail(ps, "out of memory");
   391|      0|            goto err;
   392|      0|        }
-  393|  6.43k|        json_ws(ps);
-  394|  6.43k|        if(ps->p < ps->end && *ps->p == ',')
+  393|  6.39k|        json_ws(ps);
+  394|  6.39k|        if(ps->p < ps->end && *ps->p == ',')
   ------------------
-  |  Branch (394:12): [True: 6.38k, False: 48]
-  |  Branch (394:31): [True: 5.54k, False: 840]
+  |  Branch (394:12): [True: 6.34k, False: 48]
+  |  Branch (394:31): [True: 5.51k, False: 839]
   ------------------
-  395|  5.54k|        {
-  396|  5.54k|            ps->p++;
-  397|  5.54k|            continue;
-  398|  5.54k|        }
-  399|    888|        if(ps->p < ps->end && *ps->p == ']')
+  395|  5.51k|        {
+  396|  5.51k|            ps->p++;
+  397|  5.51k|            continue;
+  398|  5.51k|        }
+  399|    887|        if(ps->p < ps->end && *ps->p == ']')
   ------------------
-  |  Branch (399:12): [True: 840, False: 48]
-  |  Branch (399:31): [True: 835, False: 5]
+  |  Branch (399:12): [True: 839, False: 48]
+  |  Branch (399:31): [True: 834, False: 5]
   ------------------
-  400|    835|        {
-  401|    835|            ps->p++;
-  402|    835|            return j;
-  403|    835|        }
+  400|    834|        {
+  401|    834|            ps->p++;
+  402|    834|            return j;
+  403|    834|        }
   404|     53|        json_fail(ps, "expected ',' or ']'");
   405|     53|        goto err;
-  406|    888|    }
+  406|    887|    }
   407|  1.05k|err:
   408|  1.05k|    json_free(j);
   409|       |    return NULL;
-  410|  1.88k|}
+  410|  1.89k|}
 json.c:json_new:
-  105|  18.4k|{
-  106|  18.4k|    json_t *j = u_zalloc(sizeof *j);
+  105|  18.8k|{
+  106|  18.8k|    json_t *j = u_zalloc(sizeof *j);
   107|       |
-  108|  18.4k|    if(j)
+  108|  18.8k|    if(j)
   ------------------
-  |  Branch (108:8): [True: 18.4k, False: 0]
+  |  Branch (108:8): [True: 18.8k, False: 0]
   ------------------
-  109|  18.4k|        j->type = type;
-  110|  18.4k|    return j;
-  111|  18.4k|}
+  109|  18.8k|        j->type = type;
+  110|  18.8k|    return j;
+  111|  18.8k|}
 json.c:json_parse_string:
-  188|  11.4k|{
-  189|  11.4k|    const unsigned char *q;
-  190|  11.4k|    unsigned long cp, lo;
-  191|  11.4k|    size_t n, cap;
-  192|  11.4k|    char *out = NULL;
+  188|  11.9k|{
+  189|  11.9k|    const unsigned char *q;
+  190|  11.9k|    unsigned long cp, lo;
+  191|  11.9k|    size_t n, cap;
+  192|  11.9k|    char *out = NULL;
   193|       |
-  194|  11.4k|    ps->p++;    /* '"' */
+  194|  11.9k|    ps->p++;    /* '"' */
   195|       |
   196|       |    /* the decoded string is never longer than the source */
-  197|  76.1k|    for(q = ps->p; q < ps->end && *q != '"'; ++q)
+  197|  77.4k|    for(q = ps->p; q < ps->end && *q != '"'; ++q)
   ------------------
-  |  Branch (197:20): [True: 76.0k, False: 113]
-  |  Branch (197:35): [True: 64.6k, False: 11.3k]
+  |  Branch (197:20): [True: 77.3k, False: 113]
+  |  Branch (197:35): [True: 65.5k, False: 11.8k]
   ------------------
-  198|  64.6k|        if(*q == '\\' && q + 1 < ps->end)
+  198|  65.5k|        if(*q == '\\' && q + 1 < ps->end)
   ------------------
-  |  Branch (198:12): [True: 8.62k, False: 56.0k]
-  |  Branch (198:26): [True: 8.62k, False: 3]
+  |  Branch (198:12): [True: 8.63k, False: 56.9k]
+  |  Branch (198:26): [True: 8.63k, False: 3]
   ------------------
-  199|  8.62k|            ++q;
-  200|  11.4k|    cap = (size_t) (q - ps->p) + 1;
-  201|  11.4k|    if((out = u_malloc(cap)) == NULL)
+  199|  8.63k|            ++q;
+  200|  11.9k|    cap = (size_t) (q - ps->p) + 1;
+  201|  11.9k|    if((out = u_malloc(cap)) == NULL)
   ------------------
-  |  Branch (201:8): [True: 0, False: 11.4k]
+  |  Branch (201:8): [True: 0, False: 11.9k]
   ------------------
   202|      0|        return json_fail(ps, "out of memory"), ~0;
   203|       |
-  204|  11.4k|    for(n = 0;;)
-  205|  46.0k|    {
-  206|  46.0k|        if(ps->p >= ps->end)
+  204|  11.9k|    for(n = 0;;)
+  205|  47.4k|    {
+  206|  47.4k|        if(ps->p >= ps->end)
   ------------------
-  |  Branch (206:12): [True: 73, False: 45.9k]
+  |  Branch (206:12): [True: 73, False: 47.3k]
   ------------------
   207|     73|        {
   208|     73|            json_fail(ps, "unterminated string");
   209|     73|            goto err;
   210|     73|        }
-  211|  45.9k|        if(*ps->p == '"')
+  211|  47.3k|        if(*ps->p == '"')
   ------------------
-  |  Branch (211:12): [True: 11.3k, False: 34.6k]
+  |  Branch (211:12): [True: 11.8k, False: 35.5k]
   ------------------
-  212|  11.3k|        {
-  213|  11.3k|            ps->p++;
-  214|  11.3k|            break;
-  215|  11.3k|        }
-  216|  34.6k|        if(*ps->p < 0x20)
+  212|  11.8k|        {
+  213|  11.8k|            ps->p++;
+  214|  11.8k|            break;
+  215|  11.8k|        }
+  216|  35.5k|        if(*ps->p < 0x20)
   ------------------
-  |  Branch (216:12): [True: 1, False: 34.6k]
+  |  Branch (216:12): [True: 1, False: 35.5k]
   ------------------
   217|      1|        {
   218|      1|            json_fail(ps, "control character in string");
   219|      1|            goto err;
   220|      1|        }
-  221|  34.6k|        if(*ps->p != '\\')
+  221|  35.5k|        if(*ps->p != '\\')
   ------------------
-  |  Branch (221:12): [True: 26.3k, False: 8.36k]
+  |  Branch (221:12): [True: 27.1k, False: 8.36k]
   ------------------
-  222|  26.3k|        {
-  223|  26.3k|            size_t k = json_utf8(ps->p, (size_t) (ps->end - ps->p), &cp);
+  222|  27.1k|        {
+  223|  27.1k|            size_t k = json_utf8(ps->p, (size_t) (ps->end - ps->p), &cp);
   224|       |
-  225|  26.3k|            if(k == 0)
+  225|  27.1k|            if(k == 0)
   ------------------
-  |  Branch (225:16): [True: 14, False: 26.2k]
+  |  Branch (225:16): [True: 14, False: 27.1k]
   ------------------
   226|     14|            {
   227|     14|                json_fail(ps, "invalid UTF-8");
   228|     14|                goto err;
   229|     14|            }
-  230|  26.2k|            memcpy(out + n, ps->p, k);
-  231|  26.2k|            n += k;
-  232|  26.2k|            ps->p += k;
-  233|  26.2k|            continue;
-  234|  26.3k|        }
+  230|  27.1k|            memcpy(out + n, ps->p, k);
+  231|  27.1k|            n += k;
+  232|  27.1k|            ps->p += k;
+  233|  27.1k|            continue;
+  234|  27.1k|        }
   235|       |
   236|  8.36k|        ps->p++;    /* '\' */
   237|  8.36k|        if(ps->p >= ps->end)
   ------------------
-  |  Branch (237:12): [True: 2, False: 8.35k]
+  |  Branch (237:12): [True: 3, False: 8.36k]
   ------------------
-  238|      2|        {
-  239|      2|            json_fail(ps, "unterminated string");
-  240|      2|            goto err;
-  241|      2|        }
-  242|  8.35k|        switch(*ps->p++)
-  243|  8.35k|        {
+  238|      3|        {
+  239|      3|            json_fail(ps, "unterminated string");
+  240|      3|            goto err;
+  241|      3|        }
+  242|  8.36k|        switch(*ps->p++)
+  243|  8.36k|        {
   244|    194|        case '"':  out[n++] = '"';  break;
   ------------------
-  |  Branch (244:9): [True: 194, False: 8.16k]
+  |  Branch (244:9): [True: 194, False: 8.17k]
   ------------------
   245|    211|        case '\\': out[n++] = '\\'; break;
   ------------------
-  |  Branch (245:9): [True: 211, False: 8.14k]
+  |  Branch (245:9): [True: 211, False: 8.15k]
   ------------------
   246|    194|        case '/':  out[n++] = '/';  break;
   ------------------
-  |  Branch (246:9): [True: 194, False: 8.16k]
+  |  Branch (246:9): [True: 194, False: 8.17k]
   ------------------
   247|    209|        case 'b':  out[n++] = '\b'; break;
   ------------------
-  |  Branch (247:9): [True: 209, False: 8.14k]
+  |  Branch (247:9): [True: 209, False: 8.15k]
   ------------------
   248|    276|        case 'f':  out[n++] = '\f'; break;
   ------------------
-  |  Branch (248:9): [True: 276, False: 8.08k]
+  |  Branch (248:9): [True: 276, False: 8.09k]
   ------------------
   249|    194|        case 'n':  out[n++] = '\n'; break;
   ------------------
-  |  Branch (249:9): [True: 194, False: 8.16k]
+  |  Branch (249:9): [True: 194, False: 8.17k]
   ------------------
   250|    195|        case 'r':  out[n++] = '\r'; break;
   ------------------
-  |  Branch (250:9): [True: 195, False: 8.16k]
+  |  Branch (250:9): [True: 195, False: 8.17k]
   ------------------
   251|    194|        case 't':  out[n++] = '\t'; break;
   ------------------
-  |  Branch (251:9): [True: 194, False: 8.16k]
+  |  Branch (251:9): [True: 194, False: 8.17k]
   ------------------
   252|  6.69k|        case 'u':
   ------------------
@@ -1648,64 +1648,64 @@ json.c:json_parse_string:
   ------------------
   253|  6.69k|            if(json_hex4(ps, &cp))
   ------------------
-  |  Branch (253:16): [True: 18, False: 6.67k]
+  |  Branch (253:16): [True: 18, False: 6.68k]
   ------------------
   254|     18|            {
   255|     18|                json_fail(ps, "bad \\u escape");
   256|     18|                goto err;
   257|     18|            }
-  258|  6.67k|            if(cp >= 0xD800 && cp <= 0xDBFF)
+  258|  6.68k|            if(cp >= 0xD800 && cp <= 0xDBFF)
   ------------------
-  |  Branch (258:16): [True: 565, False: 6.10k]
-  |  Branch (258:32): [True: 268, False: 297]
+  |  Branch (258:16): [True: 563, False: 6.11k]
+  |  Branch (258:32): [True: 267, False: 296]
   ------------------
-  259|    268|            {   /* a surrogate pair: "😀" */
-  260|    268|                if(ps->end - ps->p < 6 || ps->p[0] != '\\' || ps->p[1] != 'u')
+  259|    267|            {   /* a surrogate pair: "😀" */
+  260|    267|                if(ps->end - ps->p < 6 || ps->p[0] != '\\' || ps->p[1] != 'u')
   ------------------
-  |  Branch (260:20): [True: 1, False: 267]
-  |  Branch (260:43): [True: 1, False: 266]
-  |  Branch (260:63): [True: 1, False: 265]
+  |  Branch (260:20): [True: 1, False: 266]
+  |  Branch (260:43): [True: 1, False: 265]
+  |  Branch (260:63): [True: 1, False: 264]
   ------------------
   261|      3|                {
   262|      3|                    json_fail(ps, "unpaired surrogate");
   263|      3|                    goto err;
   264|      3|                }
-  265|    265|                ps->p += 2;
-  266|    265|                if(json_hex4(ps, &lo) || lo < 0xDC00 || lo > 0xDFFF)
+  265|    264|                ps->p += 2;
+  266|    264|                if(json_hex4(ps, &lo) || lo < 0xDC00 || lo > 0xDFFF)
   ------------------
-  |  Branch (266:20): [True: 1, False: 264]
-  |  Branch (266:42): [True: 1, False: 263]
-  |  Branch (266:57): [True: 1, False: 262]
+  |  Branch (266:20): [True: 1, False: 263]
+  |  Branch (266:42): [True: 1, False: 262]
+  |  Branch (266:57): [True: 1, False: 261]
   ------------------
   267|      3|                {
   268|      3|                    json_fail(ps, "unpaired surrogate");
   269|      3|                    goto err;
   270|      3|                }
-  271|    262|                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-  272|  6.40k|            } else if(cp >= 0xDC00 && cp <= 0xDFFF) {
+  271|    261|                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+  272|  6.41k|            } else if(cp >= 0xDC00 && cp <= 0xDFFF) {
   ------------------
-  |  Branch (272:23): [True: 297, False: 6.10k]
-  |  Branch (272:39): [True: 2, False: 295]
+  |  Branch (272:23): [True: 296, False: 6.11k]
+  |  Branch (272:39): [True: 1, False: 295]
   ------------------
-  273|      2|                json_fail(ps, "unpaired surrogate");
-  274|      2|                goto err;
-  275|      2|            }
+  273|      1|                json_fail(ps, "unpaired surrogate");
+  274|      1|                goto err;
+  275|      1|            }
   276|       |            /* a \u escape is 6 or 12 source bytes for at most 4 out */
-  277|  6.66k|            n += json_put_utf8(out + n, cp);
-  278|  6.66k|            break;
+  277|  6.67k|            n += json_put_utf8(out + n, cp);
+  278|  6.67k|            break;
   279|      1|        default:
   ------------------
-  |  Branch (279:9): [True: 1, False: 8.35k]
+  |  Branch (279:9): [True: 1, False: 8.36k]
   ------------------
   280|      1|            json_fail(ps, "bad escape");
   281|      1|            goto err;
-  282|  8.35k|        }
-  283|  8.35k|    }
+  282|  8.36k|        }
+  283|  8.36k|    }
   284|       |
-  285|  11.3k|    out[n] = '\0';
-  286|  11.3k|    *pout = out;
-  287|  11.3k|    *plen = n;
-  288|  11.3k|    return 0;
+  285|  11.8k|    out[n] = '\0';
+  286|  11.8k|    *pout = out;
+  287|  11.8k|    *plen = n;
+  288|  11.8k|    return 0;
   289|    117|err:
   290|       |    U_FREE(out);
   ------------------
@@ -1715,25 +1715,25 @@ json.c:json_parse_string:
   |  |  ------------------
   ------------------
   291|    117|    return ~0;
-  292|  11.4k|}
+  292|  11.9k|}
 json.c:json_utf8:
-   43|  42.8k|{
-   44|  42.8k|    size_t n, k;
-   45|  42.8k|    unsigned long c;
+   43|  43.6k|{
+   44|  43.6k|    size_t n, k;
+   45|  43.6k|    unsigned long c;
    46|       |
-   47|  42.8k|    if(avail == 0)
+   47|  43.6k|    if(avail == 0)
   ------------------
-  |  Branch (47:8): [True: 0, False: 42.8k]
+  |  Branch (47:8): [True: 0, False: 43.6k]
   ------------------
    48|      0|        return 0;
-   49|  42.8k|    if(s[0] < 0x80)
+   49|  43.6k|    if(s[0] < 0x80)
   ------------------
-  |  Branch (49:8): [True: 40.2k, False: 2.57k]
+  |  Branch (49:8): [True: 41.0k, False: 2.57k]
   ------------------
-   50|  40.2k|    {
-   51|  40.2k|        *cp = s[0];
-   52|  40.2k|        return 1;
-   53|  40.2k|    }
+   50|  41.0k|    {
+   51|  41.0k|        *cp = s[0];
+   52|  41.0k|        return 1;
+   53|  41.0k|    }
    54|  2.57k|    if(s[0] >= 0xC2 && s[0] <= 0xDF)
   ------------------
   |  Branch (54:8): [True: 2.57k, False: 1]
@@ -1789,33 +1789,33 @@ json.c:json_utf8:
    74|  2.56k|    return n;
    75|  2.56k|}
 json.c:json_hex4:
-  147|  6.95k|{
-  148|  6.95k|    int i, c;
+  147|  6.96k|{
+  148|  6.96k|    int i, c;
   149|       |
-  150|  6.95k|    if(ps->end - ps->p < 4)
+  150|  6.96k|    if(ps->end - ps->p < 4)
   ------------------
-  |  Branch (150:8): [True: 1, False: 6.95k]
+  |  Branch (150:8): [True: 1, False: 6.96k]
   ------------------
   151|      1|        return ~0;
   152|  34.7k|    for(*v = 0, i = 0; i < 4; ++i)
   ------------------
-  |  Branch (152:24): [True: 27.7k, False: 6.93k]
+  |  Branch (152:24): [True: 27.8k, False: 6.94k]
   ------------------
-  153|  27.7k|    {
-  154|  27.7k|        c = ps->p[i];
-  155|  27.7k|        *v <<= 4;
-  156|  27.7k|        if(c >= '0' && c <= '9')
+  153|  27.8k|    {
+  154|  27.8k|        c = ps->p[i];
+  155|  27.8k|        *v <<= 4;
+  156|  27.8k|        if(c >= '0' && c <= '9')
   ------------------
-  |  Branch (156:12): [True: 27.7k, False: 5]
-  |  Branch (156:24): [True: 20.1k, False: 7.64k]
+  |  Branch (156:12): [True: 27.8k, False: 5]
+  |  Branch (156:24): [True: 20.1k, False: 7.63k]
   ------------------
   157|  20.1k|            *v |= (unsigned long) (c - '0');
   158|  7.64k|        else if(c >= 'a' && c <= 'f')
   ------------------
   |  Branch (158:17): [True: 6.46k, False: 1.17k]
-  |  Branch (158:29): [True: 6.46k, False: 5]
+  |  Branch (158:29): [True: 6.45k, False: 5]
   ------------------
-  159|  6.46k|            *v |= (unsigned long) (c - 'a' + 10);
+  159|  6.45k|            *v |= (unsigned long) (c - 'a' + 10);
   160|  1.18k|        else if(c >= 'A' && c <= 'F')
   ------------------
   |  Branch (160:17): [True: 1.17k, False: 9]
@@ -1824,88 +1824,88 @@ json.c:json_hex4:
   161|  1.16k|            *v |= (unsigned long) (c - 'A' + 10);
   162|     18|        else
   163|     18|            return ~0;
-  164|  27.7k|    }
-  165|  6.93k|    ps->p += 4;
-  166|  6.93k|    return 0;
-  167|  6.95k|}
+  164|  27.8k|    }
+  165|  6.94k|    ps->p += 4;
+  166|  6.94k|    return 0;
+  167|  6.96k|}
 json.c:json_put_utf8:
-  170|  6.66k|{
-  171|  6.66k|    if(cp < 0x80)
+  170|  6.67k|{
+  171|  6.67k|    if(cp < 0x80)
   ------------------
-  |  Branch (171:8): [True: 5.57k, False: 1.09k]
+  |  Branch (171:8): [True: 5.57k, False: 1.10k]
   ------------------
   172|  5.57k|        return d[0] = (char) cp, 1;
-  173|  1.09k|    if(cp < 0x800)
+  173|  1.10k|    if(cp < 0x800)
   ------------------
-  |  Branch (173:8): [True: 72, False: 1.01k]
+  |  Branch (173:8): [True: 80, False: 1.02k]
   ------------------
-  174|     72|        return d[0] = (char) (0xC0 | (cp >> 6)),
-  175|     72|               d[1] = (char) (0x80 | (cp & 0x3F)), 2;
-  176|  1.01k|    if(cp < 0x10000)
+  174|     80|        return d[0] = (char) (0xC0 | (cp >> 6)),
+  175|     80|               d[1] = (char) (0x80 | (cp & 0x3F)), 2;
+  176|  1.02k|    if(cp < 0x10000)
   ------------------
-  |  Branch (176:8): [True: 757, False: 262]
+  |  Branch (176:8): [True: 759, False: 261]
   ------------------
-  177|    757|        return d[0] = (char) (0xE0 | (cp >> 12)),
-  178|    757|               d[1] = (char) (0x80 | ((cp >> 6) & 0x3F)),
-  179|    757|               d[2] = (char) (0x80 | (cp & 0x3F)), 3;
-  180|    262|    return d[0] = (char) (0xF0 | (cp >> 18)),
-  181|    262|           d[1] = (char) (0x80 | ((cp >> 12) & 0x3F)),
-  182|    262|           d[2] = (char) (0x80 | ((cp >> 6) & 0x3F)),
-  183|    262|           d[3] = (char) (0x80 | (cp & 0x3F)), 4;
-  184|  1.01k|}
+  177|    759|        return d[0] = (char) (0xE0 | (cp >> 12)),
+  178|    759|               d[1] = (char) (0x80 | ((cp >> 6) & 0x3F)),
+  179|    759|               d[2] = (char) (0x80 | (cp & 0x3F)), 3;
+  180|    261|    return d[0] = (char) (0xF0 | (cp >> 18)),
+  181|    261|           d[1] = (char) (0x80 | ((cp >> 12) & 0x3F)),
+  182|    261|           d[2] = (char) (0x80 | ((cp >> 6) & 0x3F)),
+  183|    261|           d[3] = (char) (0x80 | (cp & 0x3F)), 4;
+  184|  1.02k|}
 json.c:json_parse_literal:
-  359|    479|{
-  360|    479|    size_t n = strlen(word);
+  359|    471|{
+  360|    471|    size_t n = strlen(word);
   361|       |
-  362|    479|    if((size_t) (ps->end - ps->p) < n || memcmp(ps->p, word, n))
+  362|    471|    if((size_t) (ps->end - ps->p) < n || memcmp(ps->p, word, n))
   ------------------
-  |  Branch (362:8): [True: 5, False: 474]
-  |  Branch (362:42): [True: 1, False: 473]
+  |  Branch (362:8): [True: 5, False: 466]
+  |  Branch (362:42): [True: 1, False: 465]
   ------------------
   363|      6|        return json_fail(ps, "unexpected character"), NULL;
-  364|    473|    ps->p += n;
+  364|    465|    ps->p += n;
   365|       |
-  366|    473|    return json_new(type);
-  367|    479|}
+  366|    465|    return json_new(type);
+  367|    471|}
 json.c:json_parse_number:
-  297|  11.9k|{
-  298|  11.9k|    const unsigned char *s = ps->p;
-  299|  11.9k|    char buf[512], *e;
-  300|  11.9k|    int frac = 0;
-  301|  11.9k|    size_t len;
-  302|  11.9k|    json_t *j;
+  297|  12.4k|{
+  298|  12.4k|    const unsigned char *s = ps->p;
+  299|  12.4k|    char buf[512], *e;
+  300|  12.4k|    int frac = 0;
+  301|  12.4k|    size_t len;
+  302|  12.4k|    json_t *j;
   303|       |
-  304|  11.9k|    if(ps->p < ps->end && *ps->p == '-')
+  304|  12.4k|    if(ps->p < ps->end && *ps->p == '-')
   ------------------
-  |  Branch (304:8): [True: 11.9k, False: 0]
-  |  Branch (304:27): [True: 387, False: 11.5k]
+  |  Branch (304:8): [True: 12.4k, False: 0]
+  |  Branch (304:27): [True: 382, False: 12.0k]
   ------------------
-  305|    387|        ps->p++;
-  306|  11.9k|    if(ps->p < ps->end && *ps->p == '0')
+  305|    382|        ps->p++;
+  306|  12.4k|    if(ps->p < ps->end && *ps->p == '0')
   ------------------
-  |  Branch (306:8): [True: 11.9k, False: 1]
-  |  Branch (306:27): [True: 1.94k, False: 10.0k]
+  |  Branch (306:8): [True: 12.4k, False: 1]
+  |  Branch (306:27): [True: 2.00k, False: 10.3k]
   ------------------
-  307|  1.94k|        ps->p++;
-  308|  10.0k|    else if(ps->p < ps->end && *ps->p >= '1' && *ps->p <= '9')
+  307|  2.00k|        ps->p++;
+  308|  10.4k|    else if(ps->p < ps->end && *ps->p >= '1' && *ps->p <= '9')
   ------------------
-  |  Branch (308:13): [True: 10.0k, False: 1]
-  |  Branch (308:32): [True: 10.0k, False: 5]
-  |  Branch (308:49): [True: 10.0k, False: 5]
+  |  Branch (308:13): [True: 10.3k, False: 1]
+  |  Branch (308:32): [True: 10.3k, False: 5]
+  |  Branch (308:49): [True: 10.3k, False: 7]
   ------------------
-  309|  25.1k|        while(ps->p < ps->end && *ps->p >= '0' && *ps->p <= '9')
+  309|  25.8k|        while(ps->p < ps->end && *ps->p >= '0' && *ps->p <= '9')
   ------------------
-  |  Branch (309:15): [True: 25.0k, False: 45]
-  |  Branch (309:34): [True: 15.6k, False: 9.44k]
-  |  Branch (309:51): [True: 15.1k, False: 533]
+  |  Branch (309:15): [True: 25.8k, False: 44]
+  |  Branch (309:34): [True: 16.0k, False: 9.81k]
+  |  Branch (309:51): [True: 15.4k, False: 533]
   ------------------
-  310|  15.1k|            ps->p++;
-  311|     11|    else
-  312|     11|        return json_fail(ps, "bad number"), NULL;
-  313|  11.9k|    if(ps->p < ps->end && *ps->p == '.')
+  310|  15.4k|            ps->p++;
+  311|     13|    else
+  312|     13|        return json_fail(ps, "bad number"), NULL;
+  313|  12.3k|    if(ps->p < ps->end && *ps->p == '.')
   ------------------
-  |  Branch (313:8): [True: 11.9k, False: 52]
-  |  Branch (313:27): [True: 422, False: 11.4k]
+  |  Branch (313:8): [True: 12.3k, False: 52]
+  |  Branch (313:27): [True: 422, False: 11.9k]
   ------------------
   314|    422|    {
   315|    422|        frac = 1;
@@ -1924,105 +1924,105 @@ json.c:json_parse_number:
   ------------------
   319|  5.69k|            ps->p++;
   320|    419|    }
-  321|  11.9k|    if(ps->p < ps->end && (*ps->p == 'e' || *ps->p == 'E'))
+  321|  12.3k|    if(ps->p < ps->end && (*ps->p == 'e' || *ps->p == 'E'))
   ------------------
-  |  Branch (321:8): [True: 11.8k, False: 61]
-  |  Branch (321:28): [True: 824, False: 11.0k]
-  |  Branch (321:45): [True: 74, False: 11.0k]
+  |  Branch (321:8): [True: 12.3k, False: 61]
+  |  Branch (321:28): [True: 820, False: 11.5k]
+  |  Branch (321:45): [True: 73, False: 11.4k]
   ------------------
-  322|    898|    {
-  323|    898|        frac = 1;
-  324|    898|        if(++ps->p < ps->end && (*ps->p == '+' || *ps->p == '-'))
+  322|    893|    {
+  323|    893|        frac = 1;
+  324|    893|        if(++ps->p < ps->end && (*ps->p == '+' || *ps->p == '-'))
   ------------------
-  |  Branch (324:12): [True: 890, False: 8]
-  |  Branch (324:34): [True: 331, False: 559]
-  |  Branch (324:51): [True: 66, False: 493]
+  |  Branch (324:12): [True: 886, False: 7]
+  |  Branch (324:34): [True: 331, False: 555]
+  |  Branch (324:51): [True: 66, False: 489]
   ------------------
   325|    397|            ps->p++;
-  326|    898|        if(ps->p >= ps->end || *ps->p < '0' || *ps->p > '9')
+  326|    893|        if(ps->p >= ps->end || *ps->p < '0' || *ps->p > '9')
   ------------------
-  |  Branch (326:12): [True: 9, False: 889]
-  |  Branch (326:32): [True: 3, False: 886]
-  |  Branch (326:48): [True: 3, False: 883]
+  |  Branch (326:12): [True: 8, False: 885]
+  |  Branch (326:32): [True: 3, False: 882]
+  |  Branch (326:48): [True: 3, False: 879]
   ------------------
-  327|     15|            return json_fail(ps, "bad number"), NULL;
-  328|  2.37k|        while(ps->p < ps->end && *ps->p >= '0' && *ps->p <= '9')
+  327|     14|            return json_fail(ps, "bad number"), NULL;
+  328|  2.36k|        while(ps->p < ps->end && *ps->p >= '0' && *ps->p <= '9')
   ------------------
-  |  Branch (328:15): [True: 2.36k, False: 14]
-  |  Branch (328:34): [True: 1.51k, False: 845]
-  |  Branch (328:51): [True: 1.49k, False: 24]
+  |  Branch (328:15): [True: 2.35k, False: 14]
+  |  Branch (328:34): [True: 1.51k, False: 841]
+  |  Branch (328:51): [True: 1.48k, False: 24]
   ------------------
-  329|  1.49k|            ps->p++;
-  330|    883|    }
+  329|  1.48k|            ps->p++;
+  330|    879|    }
   331|       |
-  332|  11.9k|    if((len = (size_t) (ps->p - s)) >= sizeof buf)
+  332|  12.3k|    if((len = (size_t) (ps->p - s)) >= sizeof buf)
   ------------------
-  |  Branch (332:8): [True: 1, False: 11.9k]
+  |  Branch (332:8): [True: 1, False: 12.3k]
   ------------------
   333|      1|        return json_fail(ps, "number too long"), NULL;
-  334|  11.9k|    memcpy(buf, s, len);
-  335|  11.9k|    buf[len] = '\0';
+  334|  12.3k|    memcpy(buf, s, len);
+  335|  12.3k|    buf[len] = '\0';
   336|       |
-  337|  11.9k|    if((j = json_new(JSON_NUMBER)) == NULL)
+  337|  12.3k|    if((j = json_new(JSON_NUMBER)) == NULL)
   ------------------
-  |  Branch (337:8): [True: 0, False: 11.9k]
+  |  Branch (337:8): [True: 0, False: 12.3k]
   ------------------
   338|      0|        return json_fail(ps, "out of memory"), NULL;
-  339|  11.9k|    j->num = strtod(buf, &e);
-  340|  11.9k|    if(!frac)
+  339|  12.3k|    j->num = strtod(buf, &e);
+  340|  12.3k|    if(!frac)
   ------------------
-  |  Branch (340:8): [True: 10.9k, False: 972]
+  |  Branch (340:8): [True: 11.4k, False: 968]
   ------------------
-  341|  10.9k|    {
-  342|  10.9k|        errno = 0;
-  343|  10.9k|        j->ival = strtoll(buf, &e, 10);
+  341|  11.4k|    {
+  342|  11.4k|        errno = 0;
+  343|  11.4k|        j->ival = strtoll(buf, &e, 10);
   344|       |        /* "-0" is the double -0.0 (as an integer it would lose its sign,
   345|       |           and -0.0 written back would read differently) */
-  346|  10.9k|        j->is_int = (errno == 0) && !(j->ival == 0 && buf[0] == '-');
+  346|  11.4k|        j->is_int = (errno == 0) && !(j->ival == 0 && buf[0] == '-');
   ------------------
-  |  Branch (346:21): [True: 10.7k, False: 195]
-  |  Branch (346:39): [True: 1.81k, False: 8.96k]
-  |  Branch (346:55): [True: 335, False: 1.47k]
+  |  Branch (346:21): [True: 11.2k, False: 195]
+  |  Branch (346:39): [True: 1.87k, False: 9.33k]
+  |  Branch (346:55): [True: 335, False: 1.54k]
   ------------------
-  347|  10.9k|    }
-  348|  11.9k|    if(!isfinite(j->num))
+  347|  11.4k|    }
+  348|  12.3k|    if(!isfinite(j->num))
   ------------------
-  |  Branch (348:8): [True: 3, False: 11.9k]
+  |  Branch (348:8): [True: 3, False: 12.3k]
   ------------------
   349|      3|    {
   350|      3|        json_free(j);
   351|      3|        return json_fail(ps, "number out of range"), NULL;
   352|      3|    }
   353|       |
-  354|  11.9k|    return j;
-  355|  11.9k|}
+  354|  12.3k|    return j;
+  355|  12.3k|}
 json.c:json_ws:
-   98|  60.2k|{
-   99|  67.1k|    while(ps->p < ps->end && (*ps->p == ' ' || *ps->p == '\t' ||
+   98|  62.1k|{
+   99|  69.1k|    while(ps->p < ps->end && (*ps->p == ' ' || *ps->p == '\t' ||
   ------------------
-  |  Branch (99:11): [True: 66.2k, False: 868]
-  |  Branch (99:31): [True: 2.26k, False: 64.0k]
-  |  Branch (99:48): [True: 1.68k, False: 62.3k]
+  |  Branch (99:11): [True: 68.2k, False: 871]
+  |  Branch (99:31): [True: 2.24k, False: 66.0k]
+  |  Branch (99:48): [True: 1.68k, False: 64.3k]
   ------------------
-  100|  62.3k|                *ps->p == '\n' || *ps->p == '\r'))
+  100|  64.3k|                *ps->p == '\n' || *ps->p == '\r'))
   ------------------
-  |  Branch (100:17): [True: 1.68k, False: 60.6k]
-  |  Branch (100:35): [True: 1.24k, False: 59.4k]
+  |  Branch (100:17): [True: 1.79k, False: 62.5k]
+  |  Branch (100:35): [True: 1.27k, False: 61.2k]
   ------------------
-  101|  6.87k|        ps->p++;
-  102|  60.2k|}
+  101|  6.99k|        ps->p++;
+  102|  62.1k|}
 json.c:json_fail:
-   90|    502|{
-   91|    502|    if(!ps->failed && ps->err && ps->errsz)
+   90|    505|{
+   91|    505|    if(!ps->failed && ps->err && ps->errsz)
   ------------------
-  |  Branch (91:8): [True: 502, False: 0]
-  |  Branch (91:23): [True: 0, False: 502]
+  |  Branch (91:8): [True: 505, False: 0]
+  |  Branch (91:23): [True: 0, False: 505]
   |  Branch (91:34): [True: 0, False: 0]
   ------------------
    92|      0|        (void) snprintf(ps->err, ps->errsz, "%s at offset %lu", what,
    93|      0|                (unsigned long) (ps->p - ps->start));
-   94|    502|    ps->failed = 1;
-   95|    502|}
+   94|    505|    ps->failed = 1;
+   95|    505|}
 json.c:json_begin:
   830|  2.95k|{
   831|  2.95k|    if(json_pre_value(w))
@@ -2040,7 +2040,7 @@ json.c:json_begin:
   837|  2.95k|    w->count[w->depth] = 0;
   838|  2.95k|    return json_put(w, kind == 'o' ? "{" : "[", 1);
   ------------------
-  |  Branch (838:24): [True: 1.97k, False: 978]
+  |  Branch (838:24): [True: 1.97k, False: 976]
   ------------------
   839|  2.95k|}
 json.c:json_end:
@@ -2060,68 +2060,68 @@ json.c:json_end:
   847|  2.95k|    if(json_put(w, kind == 'o' ? "}" : "]", 1))
   ------------------
   |  Branch (847:8): [True: 0, False: 2.95k]
-  |  Branch (847:20): [True: 1.97k, False: 978]
+  |  Branch (847:20): [True: 1.97k, False: 976]
   ------------------
   848|      0|        return ~0;
   849|  2.95k|    json_post_value(w);
   850|  2.95k|    return 0;
   851|  2.95k|}
 json.c:json_put:
-  752|  40.4k|{
-  753|  40.4k|    if(!w->failed && n && io_write(w->out, s, n) < (ssize_t) n)
+  752|  40.1k|{
+  753|  40.1k|    if(!w->failed && n && io_write(w->out, s, n) < (ssize_t) n)
   ------------------
-  |  Branch (753:8): [True: 40.4k, False: 0]
-  |  Branch (753:22): [True: 40.4k, False: 0]
-  |  Branch (753:27): [True: 0, False: 40.4k]
+  |  Branch (753:8): [True: 40.1k, False: 0]
+  |  Branch (753:22): [True: 40.1k, False: 0]
+  |  Branch (753:27): [True: 0, False: 40.1k]
   ------------------
   754|      0|        w->failed = 1;
-  755|  40.4k|    return w->failed ? ~0 : 0;
+  755|  40.1k|    return w->failed ? ~0 : 0;
   ------------------
-  |  Branch (755:12): [True: 0, False: 40.4k]
+  |  Branch (755:12): [True: 0, False: 40.1k]
   ------------------
-  756|  40.4k|}
+  756|  40.1k|}
 json.c:json_put_string:
-  791|  3.05k|{
-  792|  3.05k|    const unsigned char *p = (const unsigned char *) s, *e = p + len;
-  793|  3.05k|    char esc[8];
-  794|  3.05k|    unsigned long cp;
-  795|  3.05k|    size_t k;
+  791|  3.01k|{
+  792|  3.01k|    const unsigned char *p = (const unsigned char *) s, *e = p + len;
+  793|  3.01k|    char esc[8];
+  794|  3.01k|    unsigned long cp;
+  795|  3.01k|    size_t k;
   796|       |
-  797|  3.05k|    json_put(w, "\"", 1);
-  798|  19.5k|    while(p < e)
+  797|  3.01k|    json_put(w, "\"", 1);
+  798|  19.4k|    while(p < e)
   ------------------
-  |  Branch (798:11): [True: 16.5k, False: 3.05k]
+  |  Branch (798:11): [True: 16.4k, False: 3.01k]
   ------------------
-  799|  16.5k|    {
-  800|  16.5k|        if((k = json_utf8(p, (size_t) (e - p), &cp)) == 0)
+  799|  16.4k|    {
+  800|  16.4k|        if((k = json_utf8(p, (size_t) (e - p), &cp)) == 0)
   ------------------
-  |  Branch (800:12): [True: 0, False: 16.5k]
+  |  Branch (800:12): [True: 0, False: 16.4k]
   ------------------
   801|      0|        {
   802|      0|            json_put(w, "\\ufffd", 6);
   803|      0|            p++;
   804|      0|            continue;
   805|      0|        }
-  806|  16.5k|        if(cp == '"' || cp == '\\')
+  806|  16.4k|        if(cp == '"' || cp == '\\')
   ------------------
-  |  Branch (806:12): [True: 190, False: 16.3k]
-  |  Branch (806:25): [True: 204, False: 16.1k]
+  |  Branch (806:12): [True: 190, False: 16.2k]
+  |  Branch (806:25): [True: 204, False: 16.0k]
   ------------------
   807|    394|        {
   808|    394|            esc[0] = '\\';
   809|    394|            esc[1] = (char) cp;
   810|    394|            json_put(w, esc, 2);
-  811|  16.1k|        } else if(cp == '\n')
+  811|  16.0k|        } else if(cp == '\n')
   ------------------
-  |  Branch (811:19): [True: 190, False: 15.9k]
+  |  Branch (811:19): [True: 190, False: 15.8k]
   ------------------
   812|    190|            json_put(w, "\\n", 2);
-  813|  15.9k|        else if(cp == '\r')
+  813|  15.8k|        else if(cp == '\r')
   ------------------
-  |  Branch (813:17): [True: 190, False: 15.7k]
+  |  Branch (813:17): [True: 190, False: 15.6k]
   ------------------
   814|    190|            json_put(w, "\\r", 2);
-  815|  15.7k|        else if(cp == '\t')
+  815|  15.6k|        else if(cp == '\t')
   ------------------
   |  Branch (815:17): [True: 190, False: 15.5k]
   ------------------
@@ -2129,95 +2129,95 @@ json.c:json_put_string:
   817|  15.5k|        else if(cp < 0x20 || cp == '<' || cp == '>' || cp == '&' ||
   ------------------
   |  Branch (817:17): [True: 190, False: 15.3k]
-  |  Branch (817:30): [True: 9.82k, False: 5.55k]
-  |  Branch (817:43): [True: 458, False: 5.09k]
-  |  Branch (817:56): [True: 672, False: 4.42k]
+  |  Branch (817:30): [True: 9.82k, False: 5.48k]
+  |  Branch (817:43): [True: 458, False: 5.03k]
+  |  Branch (817:56): [True: 672, False: 4.35k]
   ------------------
-  818|  4.42k|                cp == 0x2028 || cp == 0x2029)
+  818|  4.35k|                cp == 0x2028 || cp == 0x2029)
   ------------------
-  |  Branch (818:17): [True: 62, False: 4.36k]
-  |  Branch (818:33): [True: 88, False: 4.27k]
+  |  Branch (818:17): [True: 62, False: 4.29k]
+  |  Branch (818:33): [True: 88, False: 4.20k]
   ------------------
   819|  11.2k|        {
   820|  11.2k|            (void) snprintf(esc, sizeof esc, "\\u%04lx", cp);
   821|  11.2k|            json_put(w, esc, 6);
   822|  11.2k|        } else
-  823|  4.27k|            json_put(w, (const char *) p, k);
-  824|  16.5k|        p += k;
-  825|  16.5k|    }
-  826|  3.05k|    return json_put(w, "\"", 1);
-  827|  3.05k|}
+  823|  4.20k|            json_put(w, (const char *) p, k);
+  824|  16.4k|        p += k;
+  825|  16.4k|    }
+  826|  3.01k|    return json_put(w, "\"", 1);
+  827|  3.01k|}
 json.c:json_pre_value:
-  760|  8.14k|{
-  761|  8.14k|    if(w->failed)
+  760|  8.07k|{
+  761|  8.07k|    if(w->failed)
   ------------------
-  |  Branch (761:8): [True: 0, False: 8.14k]
+  |  Branch (761:8): [True: 0, False: 8.07k]
   ------------------
   762|      0|        return ~0;
-  763|  8.14k|    if(w->depth == 0)
+  763|  8.07k|    if(w->depth == 0)
   ------------------
-  |  Branch (763:8): [True: 534, False: 7.60k]
+  |  Branch (763:8): [True: 532, False: 7.53k]
   ------------------
-  764|    534|    {
-  765|    534|        if(w->done)
+  764|    532|    {
+  765|    532|        if(w->done)
   ------------------
-  |  Branch (765:12): [True: 0, False: 534]
+  |  Branch (765:12): [True: 0, False: 532]
   ------------------
   766|      0|            return w->failed = 1, ~0;   /* one document per writer */
-  767|    534|        return 0;
-  768|    534|    }
-  769|  7.60k|    if(w->kind[w->depth] == 'o')
+  767|    532|        return 0;
+  768|    532|    }
+  769|  7.53k|    if(w->kind[w->depth] == 'o')
   ------------------
-  |  Branch (769:8): [True: 1.95k, False: 5.65k]
+  |  Branch (769:8): [True: 1.91k, False: 5.62k]
   ------------------
-  770|  1.95k|    {
-  771|  1.95k|        if(!w->after_key)
+  770|  1.91k|    {
+  771|  1.91k|        if(!w->after_key)
   ------------------
-  |  Branch (771:12): [True: 0, False: 1.95k]
+  |  Branch (771:12): [True: 0, False: 1.91k]
   ------------------
   772|      0|            return w->failed = 1, ~0;   /* a value needs a key here */
-  773|  1.95k|        w->after_key = 0;
-  774|  1.95k|        return 0;
-  775|  1.95k|    }
-  776|  5.65k|    if(w->count[w->depth]++)
+  773|  1.91k|        w->after_key = 0;
+  774|  1.91k|        return 0;
+  775|  1.91k|    }
+  776|  5.62k|    if(w->count[w->depth]++)
   ------------------
-  |  Branch (776:8): [True: 4.83k, False: 826]
+  |  Branch (776:8): [True: 4.79k, False: 824]
   ------------------
-  777|  4.83k|        return json_put(w, ",", 1);
-  778|    826|    return 0;
-  779|  5.65k|}
+  777|  4.79k|        return json_put(w, ",", 1);
+  778|    824|    return 0;
+  779|  5.62k|}
 json.c:json_post_value:
-  782|  8.14k|{
-  783|  8.14k|    if(w->depth == 0)
+  782|  8.07k|{
+  783|  8.07k|    if(w->depth == 0)
   ------------------
-  |  Branch (783:8): [True: 534, False: 7.60k]
+  |  Branch (783:8): [True: 532, False: 7.53k]
   ------------------
-  784|    534|        w->done = 1;
-  785|  8.14k|}
+  784|    532|        w->done = 1;
+  785|  8.07k|}
 json.c:json_raw_value:
-  896|  4.08k|{
-  897|  4.08k|    dbg_return_if (w == NULL, ~0);
+  896|  4.02k|{
+  897|  4.02k|    dbg_return_if (w == NULL, ~0);
   ------------------
-  |  |  619|  4.08k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|  4.02k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 4.08k]
-  |  |  |  Branch (619:79): [Folded, False: 4.08k]
+  |  |  |  Branch (619:50): [True: 0, False: 4.02k]
+  |  |  |  Branch (619:79): [Folded, False: 4.02k]
   |  |  ------------------
   ------------------
   898|       |
-  899|  4.08k|    if(json_pre_value(w) || json_put(w, s, strlen(s)))
+  899|  4.02k|    if(json_pre_value(w) || json_put(w, s, strlen(s)))
   ------------------
-  |  Branch (899:8): [True: 0, False: 4.08k]
-  |  Branch (899:29): [True: 0, False: 4.08k]
+  |  Branch (899:8): [True: 0, False: 4.02k]
+  |  Branch (899:29): [True: 0, False: 4.02k]
   ------------------
   900|      0|        return ~0;
-  901|  4.08k|    json_post_value(w);
-  902|  4.08k|    return 0;
-  903|  4.08k|}
+  901|  4.02k|    json_post_value(w);
+  902|  4.02k|    return 0;
+  903|  4.02k|}
 
 u_use_unused_args:
-  481|    534|{
-  482|    534|    dummy = 0;
-  483|    534|    return;
-  484|    534|}
+  481|    532|{
+  482|    532|    dummy = 0;
+  483|    532|    return;
+  484|    532|}
 
