@@ -376,36 +376,36 @@ ppc_read:
   130|  3.66k|    n = ppc_do_read(fd, (char*)&h, sizeof h, &deadline);
   131|  3.66k|    if(n <= 0) /* error or eof */
   ------------------
-  |  Branch (131:8): [True: 2.90k, False: 760]
+  |  Branch (131:8): [True: 2.91k, False: 757]
   ------------------
-  132|  2.90k|        return n;
+  132|  2.91k|        return n;
   133|       |
   134|       |    /* Even NOP has a payload. Reserve zero for EOF between frames. */
-  135|    760|    dbg_return_ifm (!h.size || h.size > size || h.size > PPC_MAX_DATA_SIZE, -1,
+  135|    757|    dbg_return_ifm (!h.size || h.size > size || h.size > PPC_MAX_DATA_SIZE, -1,
   ------------------
-  |  |  622|    760|        dbg_return_if(expr, err);
+  |  |  622|    757|        dbg_return_if(expr, err);
   |  |  ------------------
-  |  |  |  |  619|  3.03k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  |  |  619|  3.02k|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  |  |  ------------------
-  |  |  |  |  |  Branch (619:51): [True: 1, False: 759]
-  |  |  |  |  |  Branch (619:51): [True: 1, False: 758]
-  |  |  |  |  |  Branch (619:51): [True: 0, False: 758]
-  |  |  |  |  |  Branch (619:79): [Folded, False: 758]
+  |  |  |  |  |  Branch (619:51): [True: 1, False: 756]
+  |  |  |  |  |  Branch (619:51): [True: 1, False: 755]
+  |  |  |  |  |  Branch (619:51): [True: 0, False: 755]
+  |  |  |  |  |  Branch (619:79): [Folded, False: 755]
   |  |  |  |  ------------------
   |  |  ------------------
   ------------------
-  136|    758|            "ppc error h.cmd: %d, h.size: %lu", h.cmd, (unsigned long) h.size); 
+  136|    755|            "ppc error h.cmd: %d, h.size: %lu", h.cmd, (unsigned long) h.size); 
   137|       |
-  138|    758|    if(ppc_do_read(fd, data, h.size, &deadline) < 0)
+  138|    755|    if(ppc_do_read(fd, data, h.size, &deadline) < 0)
   ------------------
-  |  Branch (138:8): [True: 4, False: 754]
+  |  Branch (138:8): [True: 4, False: 751]
   ------------------
   139|      4|        return -1;
   140|       |
-  141|    754|    *pcmd = h.cmd;
+  141|    751|    *pcmd = h.cmd;
   142|       |
-  143|    754|    return h.size;
-  144|    758|}
+  143|    751|    return h.size;
+  144|    755|}
 ppc_dispatch:
   147|  3.62k|{
   148|  3.62k|    dbg_err_if (ppc == NULL);
@@ -420,7 +420,7 @@ ppc_dispatch:
   ------------------
   |  |  626|  3.62k|    #define dbg_err_if(expr)            do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (626:50): [True: 172, False: 3.45k]
+  |  |  |  Branch (626:50): [True: 169, False: 3.45k]
   |  |  |  Branch (626:77): [Folded, False: 3.45k]
   |  |  ------------------
   ------------------
@@ -428,8 +428,8 @@ ppc_dispatch:
   151|  3.45k|    ppc->ftb[cmd](ppc, fd, cmd, data, size, ppc->arg[cmd]);
   152|       |
   153|  3.45k|    return 0;
-  154|    172|err:
-  155|    172|    return ~0;
+  154|    169|err:
+  155|    169|    return ~0;
   156|  3.62k|}
 ppc_free:
   159|     96|{
@@ -539,13 +539,13 @@ ppc.c:ppc_do_read:
    51|       |
    52|  5.97k|    while(done < size)
   ------------------
-  |  Branch (52:11): [True: 4.46k, False: 1.51k]
+  |  Branch (52:11): [True: 4.46k, False: 1.50k]
   ------------------
    53|  4.46k|    {
    54|  4.46k|        if(*deadline && timerm_wait_until(&fd, TIMERM_WAIT_READ, *deadline))
   ------------------
-  |  Branch (54:12): [True: 797, False: 3.66k]
-  |  Branch (54:25): [True: 0, False: 797]
+  |  Branch (54:12): [True: 794, False: 3.66k]
+  |  Branch (54:25): [True: 0, False: 794]
   ------------------
    55|      0|            return -1;
    56|  4.46k|        n = read(fd, data + done, size - done);
@@ -557,51 +557,51 @@ ppc.c:ppc_do_read:
    58|      0|            continue;
    59|  4.46k|        if(n <= 0)
   ------------------
-  |  Branch (59:12): [True: 2.91k, False: 1.55k]
+  |  Branch (59:12): [True: 2.91k, False: 1.54k]
   ------------------
    60|  2.91k|            return (n == 0 && !*deadline) ? 0 : -1;
   ------------------
   |  Branch (60:21): [True: 2.91k, False: 0]
   |  Branch (60:31): [True: 2.87k, False: 40]
   ------------------
-   61|  1.55k|        if(!*deadline)
+   61|  1.54k|        if(!*deadline)
   ------------------
-  |  Branch (61:12): [True: 796, False: 757]
+  |  Branch (61:12): [True: 793, False: 754]
   ------------------
-   62|    796|            *deadline = timerm_deadline(2);
-   63|  1.55k|        done += (size_t) n;
-   64|  1.55k|    }
+   62|    793|            *deadline = timerm_deadline(2);
+   63|  1.54k|        done += (size_t) n;
+   64|  1.54k|    }
    65|       |
-   66|  1.51k|    return (ssize_t) size;
+   66|  1.50k|    return (ssize_t) size;
    67|  4.42k|}
 
 server_ppc_cb_access_log:
-   59|    876|{
-   60|    876|    server_t *s;
-   61|    876|    ppc_access_log_t la;
-   62|    876|    backend_t *be;
-   63|    876|    vhost_t *vhost;
-   64|    876|    vhost_list_t *vhost_list;
+   59|    878|{
+   60|    878|    server_t *s;
+   61|    878|    ppc_access_log_t la;
+   62|    878|    backend_t *be;
+   63|    878|    vhost_t *vhost;
+   64|    878|    vhost_list_t *vhost_list;
    65|       |
-   66|    876|    u_unused_args(ppc, cmd);
+   66|    878|    u_unused_args(ppc, cmd);
   ------------------
-  |  |   54|    876|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
+  |  |   54|    878|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
   ------------------
    67|       |
-   68|    876|    nop_err_if (vso == NULL);
+   68|    878|    nop_err_if (vso == NULL);
   ------------------
-  |  |  382|    876|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|    878|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 876]
-  |  |  |  Branch (382:74): [Folded, False: 876]
+  |  |  |  Branch (382:48): [True: 0, False: 878]
+  |  |  |  Branch (382:74): [Folded, False: 878]
   |  |  ------------------
   ------------------
-   69|    876|    nop_err_if (data == NULL || size != sizeof la);
+   69|    878|    nop_err_if (data == NULL || size != sizeof la);
   ------------------
-  |  |  382|  2.62k|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|  2.63k|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 876]
-  |  |  |  Branch (382:48): [True: 852, False: 24]
+  |  |  |  Branch (382:48): [True: 0, False: 878]
+  |  |  |  Branch (382:48): [True: 854, False: 24]
   |  |  |  Branch (382:74): [Folded, False: 24]
   |  |  ------------------
   ------------------
@@ -652,8 +652,8 @@ server_ppc_cb_access_log:
   ------------------
    82|       |
    83|      6|    return 0;
-   84|    870|err:
-   85|    870|    return ~0;
+   84|    872|err:
+   85|    872|    return ~0;
    86|      6|}
 
 server_ppc_cb_fork_child:
@@ -732,31 +732,31 @@ syslog_to_klog:
    47|      6|    return klog_lev[level];
    48|     18|}
 server_ppc_cb_log_add:
-   77|    815|{
-   78|    815|    server_t *s;
-   79|    815|    ppc_log_add_t la;
-   80|    815|    backend_t *be;
-   81|    815|    klog_t *kl;
+   77|    816|{
+   78|    816|    server_t *s;
+   79|    816|    ppc_log_add_t la;
+   80|    816|    backend_t *be;
+   81|    816|    klog_t *kl;
    82|       |
-   83|    815|    u_unused_args(ppc, cmd);
+   83|    816|    u_unused_args(ppc, cmd);
   ------------------
-  |  |   54|    815|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
+  |  |   54|    816|#define u_unused_args(...) u_use_unused_args(NULL, __VA_ARGS__)
   ------------------
    84|       |
-   85|    815|    nop_err_if (vso == NULL);
+   85|    816|    nop_err_if (vso == NULL);
   ------------------
-  |  |  382|    815|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|    816|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 815]
-  |  |  |  Branch (382:74): [Folded, False: 815]
+  |  |  |  Branch (382:48): [True: 0, False: 816]
+  |  |  |  Branch (382:74): [Folded, False: 816]
   |  |  ------------------
   ------------------
-   86|    815|    nop_err_if (data == NULL || size != sizeof la);
+   86|    816|    nop_err_if (data == NULL || size != sizeof la);
   ------------------
   |  |  382|  2.44k|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 815]
-  |  |  |  Branch (382:48): [True: 791, False: 24]
+  |  |  |  Branch (382:48): [True: 0, False: 816]
+  |  |  |  Branch (382:48): [True: 792, False: 24]
   |  |  |  Branch (382:74): [Folded, False: 24]
   |  |  ------------------
   ------------------
@@ -793,8 +793,8 @@ server_ppc_cb_log_add:
   ------------------
    97|       |
    98|     18|    return 0;
-   99|    797|err:
-  100|    797|    return ~0;
+   99|    798|err:
+  100|    798|    return ~0;
   101|     18|}
 
 server_ppc_cb_log_get:
@@ -1827,17 +1827,17 @@ fuzz_ipc.c:kp_tls_digest:
   169|     40|}
 
 timerm_run:
-  143|    797|{
-  144|    797|    talarm_t *al;
-  145|    797|    int64_t now;
+  143|    794|{
+  144|    794|    talarm_t *al;
+  145|    794|    int64_t now;
   146|       |
-  147|    797|    timerm_adopt();
+  147|    794|    timerm_adopt();
   148|       |
-  149|    797|    if(timer == NULL)
+  149|    794|    if(timer == NULL)
   ------------------
-  |  Branch (149:8): [True: 797, False: 0]
+  |  Branch (149:8): [True: 794, False: 0]
   ------------------
-  150|    797|        return -1;
+  150|    794|        return -1;
   151|       |
   152|      0|    for(now = timerm_now();; now = timerm_now())
   153|      0|    {
@@ -1879,66 +1879,66 @@ timerm_run:
   162|      0|    }
   163|      0|}
 timerm_deadline:
-  226|    796|{
-  227|    796|    return secs > 0 ? timerm_now() + (int64_t) secs * 1000 : 0;
+  226|    793|{
+  227|    793|    return secs > 0 ? timerm_now() + (int64_t) secs * 1000 : 0;
   ------------------
-  |  Branch (227:12): [True: 796, False: 0]
+  |  Branch (227:12): [True: 793, False: 0]
   ------------------
-  228|    796|}
+  228|    793|}
 timerm_wait_until:
-  245|    797|{
-  246|    797|    int64_t left;
-  247|    797|    int ms, rc;
+  245|    794|{
+  246|    794|    int64_t left;
+  247|    794|    int ms, rc;
   248|       |
-  249|    797|    dbg_return_if (pfd == NULL, ~0);
+  249|    794|    dbg_return_if (pfd == NULL, ~0);
   ------------------
-  |  |  619|    797|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
+  |  |  619|    794|    #define dbg_return_if(expr, err)    do { if( (expr) ) return err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (619:50): [True: 0, False: 797]
-  |  |  |  Branch (619:79): [Folded, False: 797]
+  |  |  |  Branch (619:50): [True: 0, False: 794]
+  |  |  |  Branch (619:79): [Folded, False: 794]
   |  |  ------------------
   ------------------
   250|       |
-  251|    797|    for(;;)
-  252|    797|    {
-  253|    797|        ms = timerm_run();
+  251|    794|    for(;;)
+  252|    794|    {
+  253|    794|        ms = timerm_run();
   254|       |
-  255|    797|        nop_err_if(*pfd < 0);   /* closed by an alarm */
+  255|    794|        nop_err_if(*pfd < 0);   /* closed by an alarm */
   ------------------
-  |  |  382|    797|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
+  |  |  382|    794|#define nop_err_if(expr)               do { if(expr) goto err;   } while(0)
   |  |  ------------------
-  |  |  |  Branch (382:48): [True: 0, False: 797]
-  |  |  |  Branch (382:74): [Folded, False: 797]
+  |  |  |  Branch (382:48): [True: 0, False: 794]
+  |  |  |  Branch (382:74): [Folded, False: 794]
   |  |  ------------------
   ------------------
   256|       |
-  257|    797|        if(deadline)
+  257|    794|        if(deadline)
   ------------------
-  |  Branch (257:12): [True: 797, False: 0]
+  |  Branch (257:12): [True: 794, False: 0]
   ------------------
-  258|    797|        {
-  259|    797|            left = deadline - timerm_now();
-  260|    797|            if(left <= 0)
+  258|    794|        {
+  259|    794|            left = deadline - timerm_now();
+  260|    794|            if(left <= 0)
   ------------------
-  |  Branch (260:16): [True: 0, False: 797]
+  |  Branch (260:16): [True: 0, False: 794]
   ------------------
   261|      0|            {
   262|      0|                errno = ETIMEDOUT;
   263|      0|                return ~0;
   264|      0|            }
-  265|    797|            if(ms < 0 || ms > left)
+  265|    794|            if(ms < 0 || ms > left)
   ------------------
-  |  Branch (265:16): [True: 797, False: 0]
+  |  Branch (265:16): [True: 794, False: 0]
   |  Branch (265:26): [True: 0, False: 0]
   ------------------
-  266|    797|                ms = (int) U_MIN(left, INT32_MAX);
+  266|    794|                ms = (int) U_MIN(left, INT32_MAX);
   ------------------
-  |  |   50|    797|#define U_MIN(a, b) ((a) < (b) ? (a) : (b))
+  |  |   50|    794|#define U_MIN(a, b) ((a) < (b) ? (a) : (b))
   |  |  ------------------
-  |  |  |  Branch (50:22): [True: 797, False: 0]
+  |  |  |  Branch (50:22): [True: 794, False: 0]
   |  |  ------------------
   ------------------
-  267|    797|        }
+  267|    794|        }
   268|       |
   269|       |#ifdef OS_WIN
   270|       |        {
@@ -1961,60 +1961,60 @@ timerm_wait_until:
   287|       |                return 0;   /* not a socket: files are always ready */
   288|       |        }
   289|       |#else
-  290|    797|        {
-  291|    797|            struct pollfd p;
+  290|    794|        {
+  291|    794|            struct pollfd p;
   292|       |
-  293|    797|            p.fd = *pfd;
-  294|    797|            p.events = ((events & TIMERM_WAIT_READ) ? POLLIN : 0) |
+  293|    794|            p.fd = *pfd;
+  294|    794|            p.events = ((events & TIMERM_WAIT_READ) ? POLLIN : 0) |
   ------------------
-  |  Branch (294:25): [True: 797, False: 0]
+  |  Branch (294:25): [True: 794, False: 0]
   ------------------
-  295|    797|                ((events & TIMERM_WAIT_WRITE) ? POLLOUT : 0);
+  295|    794|                ((events & TIMERM_WAIT_WRITE) ? POLLOUT : 0);
   ------------------
-  |  Branch (295:18): [True: 0, False: 797]
+  |  Branch (295:18): [True: 0, False: 794]
   ------------------
-  296|    797|            p.revents = 0;
+  296|    794|            p.revents = 0;
   297|       |
-  298|    797|            rc = poll(&p, 1, ms);
-  299|    797|            if(rc < 0 && errno == EINTR)
+  298|    794|            rc = poll(&p, 1, ms);
+  299|    794|            if(rc < 0 && errno == EINTR)
   ------------------
-  |  Branch (299:16): [True: 0, False: 797]
+  |  Branch (299:16): [True: 0, False: 794]
   |  Branch (299:26): [True: 0, False: 0]
   ------------------
   300|      0|                continue;
-  301|    797|            dbg_err_sif(rc < 0);
+  301|    794|            dbg_err_sif(rc < 0);
   ------------------
-  |  |  627|    797|    #define dbg_err_sif(expr)           do { if( (expr) ) goto err; } while(0)
+  |  |  627|    794|    #define dbg_err_sif(expr)           do { if( (expr) ) goto err; } while(0)
   |  |  ------------------
-  |  |  |  Branch (627:50): [True: 0, False: 797]
-  |  |  |  Branch (627:77): [Folded, False: 797]
+  |  |  |  Branch (627:50): [True: 0, False: 794]
+  |  |  |  Branch (627:77): [Folded, False: 794]
   |  |  ------------------
   ------------------
-  302|    797|        }
-  303|    797|#endif
+  302|    794|        }
+  303|    794|#endif
   304|       |        /* ready, or an error the read or write will report */
-  305|    797|        if(rc > 0)
+  305|    794|        if(rc > 0)
   ------------------
-  |  Branch (305:12): [True: 797, False: 0]
+  |  Branch (305:12): [True: 794, False: 0]
   ------------------
-  306|    797|            return 0;
-  307|    797|    }
+  306|    794|            return 0;
+  307|    794|    }
   308|       |
   309|      0|err:
   310|      0|    return ~0;
-  311|    797|}
+  311|    794|}
 timer.c:timerm_adopt:
-  117|    797|{
-  118|    797|    static pid_t list_pid = 0;
-  119|    797|    pid_t pid = timerm_getpid();
-  120|    797|    talarm_t *al, *next;
+  117|    794|{
+  118|    794|    static pid_t list_pid = 0;
+  119|    794|    pid_t pid = timerm_getpid();
+  120|    794|    talarm_t *al, *next;
   121|       |
-  122|    797|    if(timer == NULL || list_pid == pid)
+  122|    794|    if(timer == NULL || list_pid == pid)
   ------------------
-  |  Branch (122:8): [True: 797, False: 0]
+  |  Branch (122:8): [True: 794, False: 0]
   |  Branch (122:25): [True: 0, False: 0]
   ------------------
-  123|    797|        return;
+  123|    794|        return;
   124|      0|    list_pid = pid;
   125|       |
   126|      0|    for(al = TAILQ_FIRST(&timer->alist); al != NULL; al = next)
@@ -2049,30 +2049,30 @@ timer.c:timerm_adopt:
   131|      0|    }
   132|      0|}
 timer.c:timerm_now:
-   99|  1.59k|{
+   99|  1.58k|{
   100|       |#if defined(OS_WIN)
   101|       |    return (int64_t) GetTickCount64();
   102|       |#else
-  103|  1.59k|#if defined(CLOCK_MONOTONIC)
-  104|  1.59k|    struct timespec ts;
+  103|  1.58k|#if defined(CLOCK_MONOTONIC)
+  104|  1.58k|    struct timespec ts;
   105|       |
-  106|  1.59k|    if(clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
+  106|  1.58k|    if(clock_gettime(CLOCK_MONOTONIC, &ts) == 0)
   ------------------
-  |  Branch (106:8): [True: 1.59k, False: 0]
+  |  Branch (106:8): [True: 1.58k, False: 0]
   ------------------
-  107|  1.59k|        return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+  107|  1.58k|        return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
   108|      0|#endif
   109|      0|    return (int64_t) time(0) * 1000;
-  110|  1.59k|#endif
-  111|  1.59k|}
+  110|  1.58k|#endif
+  111|  1.58k|}
 timer.c:timerm_getpid:
-   76|    797|{
-   77|    797|#ifdef TIMERM_PID_CACHE
-   78|    797|    static int registered = 0;
+   76|    794|{
+   77|    794|#ifdef TIMERM_PID_CACHE
+   78|    794|    static int registered = 0;
    79|       |
-   80|    797|    if(timerm_pid == 0)
+   80|    794|    if(timerm_pid == 0)
   ------------------
-  |  Branch (80:8): [True: 1, False: 796]
+  |  Branch (80:8): [True: 1, False: 793]
   ------------------
    81|      1|    {
    82|      1|        if(!registered)
@@ -2090,11 +2090,11 @@ timer.c:timerm_getpid:
    88|      1|        timerm_pid = getpid();
    89|      1|    }
    90|       |
-   91|    797|    return timerm_pid;
+   91|    794|    return timerm_pid;
    92|       |#else
    93|       |    return getpid();
    94|       |#endif
-   95|    797|}
+   95|    794|}
 
 u_strndup:
   155|     24|{
